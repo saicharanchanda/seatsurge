@@ -1,0 +1,20 @@
+# uv workspace root (virtual: not a package itself).
+# One uv.lock pins every dependency for libs/ and services/.
+[tool.uv.workspace]
+members = ["libs/common"]
+
+[dependency-groups]
+dev = [
+    "httpx>=0.29.0",
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["libs", "services"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+addopts = ["--strict-markers", "--import-mode=importlib"]
+markers = [
+    "integration: needs the running Compose stack (make up)",
+]

@@ -1,0 +1,103 @@
+"""Request-id middleware + error handlers, exercised through a tiny FastAPI app."""
+
+from collections.abc import AsyncIterator
+
+import httpx
+import pytest
+from fastapi import FastAPI
+from pydantic import BaseModel
+
+from seatsurge_common.errors import ConflictError, install_error_handlers
+from seatsurge_common.logging import request_id_ctx
+from seatsurge_common.middleware import RequestContextMiddleware
+
+
+class Login(BaseModel):
+    email: str
+    password: str
+
+
+def build_app() -> FastAPI:
+    app = FastAPI()
+    install_error_handlers(app)
+    app.add_middleware(RequestContextMiddleware)
+
+    @app.get("/ok")
+    async def ok() -> dict[str, str | None]:
+        return {"request_id": request_id_ctx.get()}
+
+    @app.get("/conflict")
+    async def conflict() -> None:
+        raise ConflictError("Seat already held", code="seat_held")
+
+    @app.post("/login")
+    async def login(body: Login) -> None:
+        return None
+
+    @app.get("/boom")
+    async def boom() -> None:
+        raise RuntimeError("secret internals")
+
+    return app
+
+
+@pytest.fixture
+async def client() -> AsyncIterator[httpx.AsyncClient]:
+    transport = httpx.ASGITransport(app=build_app())
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as c:
+        yield c
+
+
+async def test_generates_request_id_and_exposes_it(client: httpx.AsyncClient) -> None:
+    response = await client.get("/ok")
+
+    request_id = response.headers["x-request-id"]
+    assert len(request_id) == 32
+    assert response.json() == {"request_id": request_id}
+
+
+async def test_keeps_valid_incoming_request_id(client: httpx.AsyncClient) -> None:
+    response = await client.get("/ok", headers={"X-Request-ID": "abc-123"})
+    assert response.headers["x-request-id"] == "abc-123"
+
+
+async def test_replaces_unsafe_incoming_request_id(client: httpx.AsyncClient) -> None:
+    response = await client.get("/ok", headers={"X-Request-ID": "bad id\twith spaces"})
+    assert response.headers["x-request-id"] != "bad id\twith spaces"
+
+
+async def test_app_error_uses_standard_shape(client: httpx.AsyncClient) -> None:
+    response = await client.get("/conflict")
+
+    assert response.status_code == 409
+    error = response.json()["error"]
+    assert error["code"] == "seat_held"
+    assert error["message"] == "Seat already held"
+    assert error["request_id"] == response.headers["x-request-id"]
+
+
+async def test_unknown_route_uses_standard_shape(client: httpx.AsyncClient) -> None:
+    response = await client.get("/nope")
+
+    assert response.status_code == 404
+    assert response.json()["error"]["code"] == "not_found"
+
+
+async def test_validation_error_never_echoes_input(client: httpx.AsyncClient) -> None:
+    response = await client.post("/login", json={"password": "hunter2"})
+
+    assert response.status_code == 422
+    error = response.json()["error"]
+    assert error["code"] == "validation_error"
+    assert error["details"][0]["field"] == "body.email"
+    assert "hunter2" not in response.text
+
+
+async def test_unhandled_error_is_generic_500_with_request_id(client: httpx.AsyncClient) -> None:
+    response = await client.get("/boom")
+
+    assert response.status_code == 500
+    error = response.json()["error"]
+    assert error["code"] == "internal_error"
+    assert "secret internals" not in response.text
+    assert error["request_id"] == response.headers["x-request-id"]

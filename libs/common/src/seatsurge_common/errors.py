@@ -1,0 +1,135 @@
+"""Standard error response for every service.
+
+Every error, whether raised on purpose, a validation failure or an unhandled bug, returns the same shape:
+
+    {"error": {"code": "not_found", "message": "...", "request_id": "...", "details": null}}
+
+Clients and the frontend handle one format, and ``request_id`` lets support find the log line.
+"""
+
+from __future__ import annotations
+
+import logging
+from http import HTTPStatus
+from typing import Any
+
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel
+from starlette.exceptions import HTTPException as StarletteHTTPException
+
+from seatsurge_common.logging import request_id_ctx
+
+logger = logging.getLogger(__name__)
+
+
+class ErrorDetail(BaseModel):
+    """One problem with the request, e.g. a field that failed validation."""
+
+    field: str | None = None
+    message: str
+
+
+class ErrorBody(BaseModel):
+    code: str
+    message: str
+    request_id: str | None = None
+    details: list[ErrorDetail] | None = None
+
+
+class ErrorResponse(BaseModel):
+    """Body of every non-2xx response. Use in ``responses=`` for OpenAPI docs."""
+
+    error: ErrorBody
+
+
+class AppError(Exception):
+    """Raise from service code for an expected failure with a stable, machine-readable code."""
+
+    status_code: int = 400
+    code: str = "bad_request"
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        code: str | None = None,
+        status_code: int | None = None,
+        details: list[ErrorDetail] | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.message = message
+        if code is not None:
+            self.code = code
+        if status_code is not None:
+            self.status_code = status_code
+        self.details = details
+
+
+class NotFoundError(AppError):
+    status_code = 404
+    code = "not_found"
+
+
+class ConflictError(AppError):
+    status_code = 409
+    code = "conflict"
+
+
+def error_response(
+    status_code: int,
+    code: str,
+    message: str,
+    details: list[ErrorDetail] | None = None,
+    headers: dict[str, str] | None = None,
+) -> JSONResponse:
+    body = ErrorResponse(
+        error=ErrorBody(code=code, message=message, request_id=request_id_ctx.get(), details=details)
+    )
+    return JSONResponse(status_code=status_code, content=body.model_dump(), headers=headers)
+
+
+def _status_code_slug(status_code: int) -> str:
+    try:
+        return HTTPStatus(status_code).phrase.lower().replace(" ", "_").replace("-", "_")
+    except ValueError:
+        return "error"
+
+
+async def _handle_app_error(_: Request, exc: Exception) -> JSONResponse:
+    assert isinstance(exc, AppError)
+    return error_response(exc.status_code, exc.code, exc.message, exc.details)
+
+
+async def _handle_http_exception(_: Request, exc: Exception) -> JSONResponse:
+    assert isinstance(exc, StarletteHTTPException)
+    message = exc.detail if isinstance(exc.detail, str) else HTTPStatus(exc.status_code).phrase
+    return error_response(exc.status_code, _status_code_slug(exc.status_code), message, headers=exc.headers)
+
+
+async def _handle_validation_error(_: Request, exc: Exception) -> JSONResponse:
+    assert isinstance(exc, RequestValidationError)
+    # Deliberately drop the "input" field from each error: it can contain passwords or tokens.
+    details = [
+        ErrorDetail(field=".".join(str(p) for p in err.get("loc", ())) or None, message=str(err.get("msg", "")))
+        for err in exc.errors()
+    ]
+    return error_response(422, "validation_error", "Request validation failed", details)
+
+
+async def _handle_unexpected(_: Request, exc: Exception) -> JSONResponse:
+    logger.exception("unhandled_exception", exc_info=exc)
+    return error_response(500, "internal_error", "Internal server error")
+
+
+def install_error_handlers(app: FastAPI) -> None:
+    """Register handlers so every error uses :class:`ErrorResponse`."""
+    handlers: dict[Any, Any] = {
+        AppError: _handle_app_error,
+        StarletteHTTPException: _handle_http_exception,
+        RequestValidationError: _handle_validation_error,
+        Exception: _handle_unexpected,
+    }
+    for exc_class, handler in handlers.items():
+        app.add_exception_handler(exc_class, handler)

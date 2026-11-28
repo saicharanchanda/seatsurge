@@ -1,0 +1,20 @@
+[project]
+name = "seatsurge-common"
+version = "0.1.0"
+description = "Shared building blocks for SeatSurge services: settings, logging, errors, DB and Redis clients."
+requires-python = ">=3.12"
+dependencies = [
+    "asyncpg>=0.32.0",
+    "fastapi>=0.165.0",
+    "pydantic>=2.14.4",
+    "pydantic-settings>=2.16.3",
+    "redis>=8.2.0",
+    "sqlalchemy[asyncio]>=2.1.9",
+]
+
+[build-system]
+requires = ["uv_build>=0.13,<0.14"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "seatsurge_common"

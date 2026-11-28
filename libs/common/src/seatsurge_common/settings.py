@@ -1,0 +1,57 @@
+"""Service configuration from environment variables (12-factor).
+
+Every service subclasses :class:`ServiceSettings` and adds its own fields. Variable names are the
+same for every service (``DB_USER``, ``REDIS_DB``, ...); Compose maps each service's own values onto them.
+"""
+
+from __future__ import annotations
+
+from typing import Literal
+
+from pydantic import Field, SecretStr
+from pydantic_settings import BaseSettings, SettingsConfigDict
+from sqlalchemy.engine import URL
+
+LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
+
+
+class ServiceSettings(BaseSettings):
+    """Settings shared by every SeatSurge service.
+
+    Required values (no default) make a misconfigured container fail at start-up instead of at
+    the first request.
+    """
+
+    model_config = SettingsConfigDict(case_sensitive=False, extra="ignore", frozen=True)
+
+    service_name: str = Field(min_length=1)
+    environment: str = "local"
+    log_level: LogLevel = "INFO"
+
+    db_host: str = "localhost"
+    db_port: int = Field(default=5432, ge=1, le=65535)
+    db_name: str = "seatsurge"
+    db_user: str = Field(min_length=1)
+    db_password: SecretStr
+    db_pool_size: int = Field(default=5, ge=1)
+    db_max_overflow: int = Field(default=5, ge=0)
+    db_pool_timeout_s: float = Field(default=5.0, gt=0)
+    db_connect_timeout_s: float = Field(default=3.0, gt=0)
+
+    redis_host: str = "localhost"
+    redis_port: int = Field(default=6379, ge=1, le=65535)
+    redis_db: int = Field(default=0, ge=0, le=15)
+    redis_password: SecretStr | None = None
+    redis_timeout_s: float = Field(default=2.0, gt=0)
+
+    @property
+    def database_url(self) -> URL:
+        """SQLAlchemy URL for asyncpg. ``URL`` escapes the password and hides it in ``repr``."""
+        return URL.create(
+            drivername="postgresql+asyncpg",
+            username=self.db_user,
+            password=self.db_password.get_secret_value(),
+            host=self.db_host,
+            port=self.db_port,
+            database=self.db_name,
+        )
