@@ -8,6 +8,8 @@ MAKEFLAGS += --no-print-directory
 
 UV      ?= uv
 COMPOSE := docker compose --env-file .env -f deploy/compose/docker-compose.yml
+# Python packages with their own tests and type-checking: libs/common + every service.
+PY_PACKAGES := libs/common $(patsubst %/pyproject.toml,%,$(wildcard services/*/pyproject.toml))
 
 .PHONY: help env sync up up-obs down nuke ps logs migrate seed test test-unit test-integration lint fmt loadtest
 
@@ -57,19 +59,28 @@ seed: ## Load demo venues/events/shows (Phase 2)
 
 # --- quality -------------------------------------------------------------------
 
+# Each service has a top-level `app` package, so pytest and mypy run once per package, each in its
+# own process with that package's config. Exit code 5 = "no tests selected" (e.g. no integration tests).
+define run_per_package
+	@for pkg in $(PY_PACKAGES); do \
+	  echo "==> $(1) [$$pkg]"; \
+	  $(UV) run --all-packages --directory "$$pkg" $(1) || { rc=$$?; [ $$rc -eq 5 ] || exit $$rc; }; \
+	done
+endef
+
 test: ## Unit + integration tests (integration needs `make up`)
-	$(UV) run pytest
+	$(call run_per_package,pytest)
 
 test-unit: ## Unit tests only (no containers needed)
-	$(UV) run pytest -m "not integration"
+	$(call run_per_package,pytest -m 'not integration')
 
 test-integration: ## Integration tests against the running stack
-	$(UV) run pytest -m integration
+	$(call run_per_package,pytest -m integration)
 
 lint: ## ruff (lint + format check), mypy; eslint once the frontend exists
-	$(UV) run ruff check .
-	$(UV) run ruff format --check .
-	$(UV) run mypy
+	$(UV) run --all-packages ruff check .
+	$(UV) run --all-packages ruff format --check .
+	$(call run_per_package,mypy)
 
 fmt: ## Auto-format and auto-fix lint issues
 	$(UV) run ruff format .

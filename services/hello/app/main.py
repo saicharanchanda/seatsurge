@@ -10,14 +10,14 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+
+from app.api import greeting, health
+from app.settings import Settings, get_settings
 from seatsurge_common.db import create_engine
 from seatsurge_common.errors import ErrorResponse, install_error_handlers
 from seatsurge_common.logging import configure_logging
 from seatsurge_common.middleware import RequestContextMiddleware
 from seatsurge_common.redis import create_redis
-
-from app.api import greeting, health
-from app.settings import Settings, get_settings
 
 logger = logging.getLogger(__name__)
 

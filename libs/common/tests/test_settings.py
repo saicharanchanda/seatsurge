@@ -10,7 +10,7 @@ def test_reads_env(monkeypatch: pytest.MonkeyPatch) -> None:
     for key, value in {**BASE_ENV, "DB_POOL_SIZE": "12", "REDIS_DB": "2"}.items():
         monkeypatch.setenv(key, value)
 
-    settings = ServiceSettings()  # type: ignore[call-arg]
+    settings = ServiceSettings()
 
     assert settings.service_name == "svc"
     assert settings.db_pool_size == 12
@@ -20,11 +20,11 @@ def test_reads_env(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_missing_required_values_fail_fast(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("DB_PASSWORD", raising=False)
     with pytest.raises(ValidationError):
-        ServiceSettings(service_name="svc", db_user="u")  # type: ignore[call-arg]
+        ServiceSettings(service_name="svc", db_user="u")
 
 
 def test_database_url_escapes_and_hides_password() -> None:
-    settings = ServiceSettings(**{k.lower(): v for k, v in BASE_ENV.items()})  # type: ignore[arg-type]
+    settings = ServiceSettings(service_name="svc", db_user="svc_user", db_password="p@ss:w/rd")
 
     url = settings.database_url
 
@@ -36,4 +36,4 @@ def test_database_url_escapes_and_hides_password() -> None:
 
 def test_rejects_invalid_redis_db() -> None:
     with pytest.raises(ValidationError):
-        ServiceSettings(service_name="s", db_user="u", db_password="p", redis_db=16)  # type: ignore[arg-type]
+        ServiceSettings(service_name="s", db_user="u", db_password="p", redis_db=16)

@@ -10,6 +10,7 @@ Clients and the frontend handle one format, and ``request_id`` lets support find
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping
 from http import HTTPStatus
 from typing import Any
 
@@ -82,7 +83,7 @@ def error_response(
     code: str,
     message: str,
     details: list[ErrorDetail] | None = None,
-    headers: dict[str, str] | None = None,
+    headers: Mapping[str, str] | None = None,
 ) -> JSONResponse:
     body = ErrorResponse(
         error=ErrorBody(code=code, message=message, request_id=request_id_ctx.get(), details=details)
@@ -97,22 +98,33 @@ def _status_code_slug(status_code: int) -> str:
         return "error"
 
 
+# Starlette types handlers as (Request, Exception); each is registered for one class only, so the
+# isinstance guards never trip. They are explicit checks, not asserts (asserts vanish under -O).
+
+
 async def _handle_app_error(_: Request, exc: Exception) -> JSONResponse:
-    assert isinstance(exc, AppError)
+    if not isinstance(exc, AppError):
+        raise exc
     return error_response(exc.status_code, exc.code, exc.message, exc.details)
 
 
 async def _handle_http_exception(_: Request, exc: Exception) -> JSONResponse:
-    assert isinstance(exc, StarletteHTTPException)
+    if not isinstance(exc, StarletteHTTPException):
+        raise exc
     message = exc.detail if isinstance(exc.detail, str) else HTTPStatus(exc.status_code).phrase
     return error_response(exc.status_code, _status_code_slug(exc.status_code), message, headers=exc.headers)
 
 
+def _field_path(loc: Any) -> str | None:
+    return ".".join(str(part) for part in loc) or None
+
+
 async def _handle_validation_error(_: Request, exc: Exception) -> JSONResponse:
-    assert isinstance(exc, RequestValidationError)
+    if not isinstance(exc, RequestValidationError):
+        raise exc
     # Deliberately drop the "input" field from each error: it can contain passwords or tokens.
     details = [
-        ErrorDetail(field=".".join(str(p) for p in err.get("loc", ())) or None, message=str(err.get("msg", "")))
+        ErrorDetail(field=_field_path(err.get("loc", ())), message=str(err.get("msg", "")))
         for err in exc.errors()
     ]
     return error_response(422, "validation_error", "Request validation failed", details)

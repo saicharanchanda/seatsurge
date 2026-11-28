@@ -15,4 +15,4 @@ class Settings(ServiceSettings):
 
 @lru_cache
 def get_settings() -> Settings:
-    return Settings()  # type: ignore[call-arg]  # required values come from env
+    return Settings()  # required values (DB_USER, DB_PASSWORD) come from env

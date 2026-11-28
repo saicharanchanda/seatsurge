@@ -6,6 +6,7 @@ requires-python = ">=3.12"
 dependencies = [
     "asyncpg>=0.32.0",
     "fastapi>=0.165.0",
+    "opentelemetry-api>=1.45.2",
     "pydantic>=2.14.4",
     "pydantic-settings>=2.16.3",
     "redis>=8.2.0",
@@ -18,3 +19,15 @@ build-backend = "uv_build"
 
 [tool.uv.build-backend]
 module-name = "seatsurge_common"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+addopts = ["--strict-markers", "--import-mode=importlib"]
+markers = ["integration: needs the running Compose stack (make up)"]
+
+[tool.mypy]
+strict = true
+plugins = ["pydantic.mypy"]
+files = ["src", "tests"]

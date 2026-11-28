@@ -14,6 +14,8 @@ from contextvars import ContextVar
 from datetime import UTC, datetime
 from typing import Any
 
+from opentelemetry import trace
+
 request_id_ctx: ContextVar[str | None] = ContextVar("request_id", default=None)
 
 # Attributes every LogRecord has; anything else passed via ``extra=`` is emitted as a field.
@@ -21,10 +23,7 @@ _RESERVED = frozenset(vars(logging.LogRecord("", 0, "", 0, "", None, None))) | {
 
 
 def _trace_ids() -> tuple[str | None, str | None]:
-    try:
-        from opentelemetry import trace
-    except ImportError:  # pragma: no cover - OTel is optional until Phase 6
-        return None, None
+    # With only opentelemetry-api installed (no SDK yet) there is never a valid span: both are None.
     ctx = trace.get_current_span().get_span_context()
     if not ctx.is_valid:
         return None, None

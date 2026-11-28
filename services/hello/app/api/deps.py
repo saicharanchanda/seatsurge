@@ -3,10 +3,10 @@
 from functools import partial
 
 from fastapi import Request
-from seatsurge_common import db, redis
 
 from app.services.health import Check
 from app.settings import Settings, get_settings
+from seatsurge_common import db, redis
 
 
 def settings_dep() -> Settings:

@@ -1,5 +1,6 @@
 import json
 import logging
+import sys
 
 from seatsurge_common.logging import JsonFormatter, request_id_ctx
 
@@ -37,8 +38,6 @@ def test_includes_exception_text() -> None:
     try:
         raise ValueError("boom")
     except ValueError:
-        import sys
-
         record = logging.LogRecord("t", logging.ERROR, __file__, 1, "failed", None, sys.exc_info())
 
     payload = json.loads(JsonFormatter("hello", "local").format(record))
