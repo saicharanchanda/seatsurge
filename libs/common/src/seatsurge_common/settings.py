@@ -52,6 +52,7 @@ class ServiceSettings(BaseSettings):
     redis_db: int = Field(default=0, ge=0, le=15)
     redis_password: SecretStr | None = None
     redis_timeout_s: float = Field(default=2.0, gt=0)
+    redis_max_connections: int = Field(default=50, ge=1)  # per client (one client per logical DB)
 
     # Sessions (ADR-0003): auth writes them, every service reads them. All services must agree.
     session_redis_db: int = Field(default=0, ge=0, le=15)
