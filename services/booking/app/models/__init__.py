@@ -75,6 +75,7 @@ class Booking(Base):
     seats: Mapped[list["BookingSeat"]] = relationship(
         back_populates="booking", cascade="all, delete-orphan", lazy="raise", order_by="BookingSeat.label"
     )
+    ticket: Mapped["Ticket | None"] = relationship(lazy="raise", viewonly=True)
 
 
 class BookingSeat(Base):
@@ -94,6 +95,19 @@ class BookingSeat(Base):
     price_paise: Mapped[int] = mapped_column(BigInteger)
 
     booking: Mapped[Booking] = relationship(back_populates="seats")
+
+
+class Ticket(Base):
+    """Issued by the worker when payment succeeds (ADR-0006). Read-only for the booking API."""
+
+    __tablename__ = "tickets"
+
+    booking_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("bookings.id", ondelete="CASCADE"), primary_key=True
+    )
+    code: Mapped[str] = mapped_column(String(16), unique=True)
+    qr_payload: Mapped[str] = mapped_column(String(200))
+    issued_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
 class OutboxEvent(Base):

@@ -6,6 +6,7 @@ from datetime import timedelta
 
 import httpx
 import pytest
+from sqlalchemy import text
 
 from app.services.holds import seat_key
 from tests.conftest import Stack, make_stack, stack_settings
@@ -274,3 +275,26 @@ async def test_availability_is_public_shows_holds_and_is_cached_briefly(stack: S
 
     assert first.json() == {"show_id": str(show.id), "booked": [], "held": sorted(str(s) for s in seats)}
     assert (first.headers["x-cache"], second.headers["x-cache"]) == ("MISS", "HIT")
+
+
+async def test_booking_detail_includes_ticket_once_issued(stack: Stack) -> None:
+    show = stack.catalog.add_show()
+    alice = await stack.user()
+    booking = (await alice.confirm((await alice.hold(show, list(show.seats)[:1])).json()["hold_id"])).json()
+    assert booking["ticket"] is None
+    async with stack.app.state.db_engine.begin() as conn:  # what the worker does on a successful payment
+        await conn.execute(
+            text("UPDATE bookings SET status = 'CONFIRMED' WHERE id = :id"), {"id": booking["id"]}
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO tickets (booking_id, code, qr_payload)"
+                " VALUES (:id, 'ABCDEFGH23', 'SEATSURGE:1:x')"
+            ),
+            {"id": booking["id"]},
+        )
+
+    detail = (await alice.client.get(f"/bookings/{booking['id']}")).json()
+
+    assert detail["status"] == "CONFIRMED"
+    assert detail["ticket"]["code"] == "ABCDEFGH23"

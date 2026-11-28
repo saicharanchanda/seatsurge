@@ -194,7 +194,7 @@ async def _by_idempotency_key(db: AsyncSession, user_id: uuid.UUID, key: str) ->
     query = (
         select(Booking)
         .where(Booking.user_id == user_id, Booking.idempotency_key == key)
-        .options(selectinload(Booking.seats))
+        .options(selectinload(Booking.seats), selectinload(Booking.ticket))
     )
     return (await db.scalars(query)).one_or_none()
 
@@ -317,7 +317,11 @@ async def get_booking(
     db: AsyncSession, booking_id: uuid.UUID, user_id: uuid.UUID, *, is_admin: bool
 ) -> Booking:
     booking = (
-        await db.scalars(select(Booking).where(Booking.id == booking_id).options(selectinload(Booking.seats)))
+        await db.scalars(
+            select(Booking)
+            .where(Booking.id == booking_id)
+            .options(selectinload(Booking.seats), selectinload(Booking.ticket))
+        )
     ).one_or_none()
     if booking is None or (booking.user_id != user_id and not is_admin):
         raise NotFoundError("Booking not found")
@@ -340,7 +344,7 @@ async def list_bookings(
         query = query.where(Booking.show_id == show_id)
     total = await db.scalar(select(func.count()).select_from(query.subquery())) or 0
     rows = await db.scalars(
-        query.options(selectinload(Booking.seats))
+        query.options(selectinload(Booking.seats), selectinload(Booking.ticket))
         .order_by(Booking.created_at.desc(), Booking.id)
         .offset((page - 1) * size)
         .limit(size)

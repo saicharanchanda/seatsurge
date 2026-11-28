@@ -4,6 +4,7 @@ import uuid
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Header, Query, Response, status
+from sqlalchemy import inspect
 
 from app.api.deps import AvailabilityCacheDep, DbSession, HoldsDep, SettingsDep, StoresDep
 from app.models import Booking
@@ -15,6 +16,7 @@ from app.schemas.booking import (
     BookingSeatOut,
     HoldCreate,
     HoldOut,
+    TicketOut,
 )
 from app.services import bookings
 from app.services.holds import Hold
@@ -41,6 +43,14 @@ def hold_out(hold: Hold) -> HoldOut:
     )
 
 
+def _ticket_out(booking: Booking) -> TicketOut | None:
+    # A booking created in this request has no ticket yet and the relationship was never loaded.
+    if "ticket" in inspect(booking).unloaded or booking.ticket is None:
+        return None
+    t = booking.ticket
+    return TicketOut(code=t.code, qr_payload=t.qr_payload, issued_at=t.issued_at)
+
+
 def booking_out(booking: Booking) -> BookingOut:
     return BookingOut(
         id=booking.id,
@@ -52,6 +62,7 @@ def booking_out(booking: Booking) -> BookingOut:
             BookingSeatOut(seat_id=s.seat_id, category=s.category, label=s.label, price_paise=s.price_paise)
             for s in booking.seats
         ],
+        ticket=_ticket_out(booking),
         created_at=booking.created_at,
         updated_at=booking.updated_at,
     )
