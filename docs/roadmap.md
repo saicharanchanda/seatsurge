@@ -11,13 +11,13 @@ Work top to bottom. One item at a time. Tick `[x]` when the Definition of Done i
 - [x] ADR-0002: one Postgres, schema per service
 
 ## Phase 1 — Auth & sessions
-- [ ] ADR-0003: how other services validate sessions
-- [ ] `auth.users` model + Alembic migration
-- [ ] Signup (validation, Argon2id), login, logout, `/me`
-- [ ] Redis sessions, cookie flags, session rotation, CSRF token
-- [ ] Login rate limiting + account lockout
-- [ ] Shared `current_user` / `require_role` dependency in `libs/common`
-- [ ] Tests: happy path, wrong password, lockout, expired session, CSRF missing
+- [x] ADR-0003: how other services validate sessions
+- [x] `auth.users` model + Alembic migration
+- [x] Signup (validation, Argon2id), login, logout, `/me`
+- [x] Redis sessions, cookie flags, session rotation, CSRF token
+- [x] Login rate limiting + account lockout
+- [x] Shared `current_user` / `require_role` dependency in `libs/common` (named `current_session`)
+- [x] Tests: happy path, wrong password, lockout, expired session, CSRF missing
 
 ## Phase 2 — Catalog
 - [ ] Venues, seats, events, shows models + migrations

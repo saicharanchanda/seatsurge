@@ -32,7 +32,7 @@ double-sell a seat.
 
 | Service | Responsibility | Owns data | Talks to |
 |---|---|---|---|
-| auth | signup, login, logout, `/me`, roles, session validation | `auth.users`, `auth.login_attempts`; sessions in Redis db0 | Postgres, Redis |
+| auth | signup, login, logout, `/me`, roles; the only session writer (ADR-0003) | `auth.users` (incl. lockout state); sessions in Redis db0; rate-limit counters in Redis db3 | Postgres, Redis |
 | catalog | venues, events, shows, seat maps, availability view | `catalog.*` | Postgres, Redis db1 (cache) |
 | booking | hold seats, release, confirm, list my bookings | `booking.bookings`, `booking.booking_seats`, `booking.outbox` | Postgres, Redis db2, RabbitMQ, catalog (read) |
 | worker | process `booking.confirmed` events | updates booking status, ticket records | RabbitMQ, Postgres |
@@ -77,7 +77,7 @@ invalidate the keys. Seat availability comes from booking (DB + active holds) an
 ## 4. Data model (initial)
 
 ```
-auth.users(id uuid pk, email citext unique, password_hash, role, is_locked_until, created_at)
+auth.users(id uuid pk, email citext unique, password_hash, role, failed_login_count, locked_until, created_at, updated_at)
 catalog.venues(id, name, city, address)
 catalog.seats(id, venue_id, section, row, number, category)   -- the physical seat map
 catalog.events(id, title, category, description, language, duration_min)
