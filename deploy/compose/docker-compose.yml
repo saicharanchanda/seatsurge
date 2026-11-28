@@ -231,3 +231,52 @@ services:
         # Argon2id uses ~19 MiB per concurrent hash on top of the app; 384m leaves headroom.
         limits: { memory: 384m }
     logging: *default-logging
+
+  catalog:
+    build:
+      context: ../..
+      dockerfile: services/catalog/Dockerfile
+    image: seatsurge/catalog:dev
+    profiles: [core]
+    restart: unless-stopped
+    environment:
+      <<: *session-env
+      SERVICE_NAME: catalog
+      ENVIRONMENT: ${ENVIRONMENT:-local}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      ROOT_PATH: /api/catalog
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      DB_NAME: ${POSTGRES_DB}
+      DB_USER: catalog_svc
+      DB_PASSWORD: ${CATALOG_DB_PASSWORD:?set CATALOG_DB_PASSWORD in .env}
+      DB_POOL_SIZE: ${DB_POOL_SIZE:-5}
+      DB_MAX_OVERFLOW: ${DB_MAX_OVERFLOW:-5}
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}
+      CACHE_REDIS_DB: "1"
+      CACHE_EVENT_LIST_TTL_S: ${CACHE_EVENT_LIST_TTL_S:-60}
+      CACHE_SHOW_TTL_S: ${CACHE_SHOW_TTL_S:-300}
+      TIMEZONE: ${TIMEZONE:-Asia/Kolkata}
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    networks: [edge, backend]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    stop_grace_period: 30s
+    labels:
+      traefik.enable: "true"
+      traefik.http.routers.catalog.entrypoints: web
+      # /metrics is for the internal scraper (Phase 6), not the internet.
+      traefik.http.routers.catalog.rule: "(Path(`/api/catalog`) || PathPrefix(`/api/catalog/`)) && !Path(`/api/catalog/metrics`)"
+      traefik.http.routers.catalog.middlewares: catalog-strip
+      traefik.http.middlewares.catalog-strip.stripprefix.prefixes: /api/catalog
+      traefik.http.services.catalog.loadbalancer.server.port: "8000"
+    deploy:
+      resources:
+        limits: { memory: 256m }
+    logging: *default-logging
