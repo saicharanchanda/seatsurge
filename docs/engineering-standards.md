@@ -126,9 +126,11 @@ make migrate       # run Alembic migrations for all services
 make seed          # load demo venues/events/shows
 make admin email=… # create or promote an admin (prompts for the password; never pass it as an argument)
 make test-env      # create/migrate the isolated test DB (seatsurge_test) and RabbitMQ vhost; run by make test
-make test          # unit + integration tests
-make lint          # ruff, mypy, eslint
+make test          # unit + integration tests (pytest), vitest
+make lint          # ruff, mypy, eslint, prettier, tsc
 make logs s=<svc>  # follow logs of one service
+make frontend-deps # npm ci for the frontend (needed once for make lint/test)
+make e2e           # Playwright happy path (official image) against the running stack
 make loadtest      # k6 flash-sale scenario
 ```
 

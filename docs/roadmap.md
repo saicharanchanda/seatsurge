@@ -48,10 +48,13 @@ Work top to bottom. One item at a time. Tick `[x]` when the Definition of Done i
 - [x] `scripts/booking-demo.sh` follows the booking to CONFIRMED / FAILED
 
 ## Phase 5 — Frontend
-- [ ] Auth pages (signup, login, logout) using cookie session + CSRF
-- [ ] Event list + filters, show page with interactive seat map
-- [ ] Hold timer, checkout, booking status polling, "My bookings"
-- [ ] Admin pages (create event/show)
+- [x] React + TS + Vite, React Router, TanStack Query, Tailwind with shadcn/ui-style components, React Hook Form + Zod; dark/light aware, mobile-friendly
+- [x] Auth pages (signup, login, logout) using cookie session + CSRF token kept in memory (re-fetched via `/me`)
+- [x] Event list + filters + pagination, event detail, show page with interactive SVG seat map (available / held / sold / selected, category colours, price legend, keyboard accessible)
+- [x] Hold timer, checkout (Idempotency-Key per hold), booking status polling, "My bookings" with ticket codes
+- [x] Admin pages (create venue / event / show)
+- [x] Production image: multi-stage → static files on unprivileged nginx (30 MB); Traefik serves it at `/`
+- [x] eslint + prettier + tsc in `make lint`, vitest in `make test`; Playwright happy path as `make e2e` (official image)
 
 ## Phase 6 — Observability
 - [ ] OTel in `libs/common` (traces + metrics + log correlation), propagation through RabbitMQ

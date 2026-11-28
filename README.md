@@ -21,10 +21,17 @@ deployed to Azure AKS.
 
 ## Quick start (local)
 ```bash
-cp .env.example .env
-make up        # app at http://localhost:8080
-make up-obs    # + Grafana at http://localhost:3000
+cp .env.example .env     # then change every CHANGE_ME
+make up                  # build + start the stack, run migrations: app at http://localhost:8080
+make seed                # Hyderabad venues, events and two weeks of shows
+make admin email=you@example.com   # optional: an admin account for /admin
+make frontend-deps       # once: npm ci for the frontend tooling
+make lint test           # everything green?
+make e2e                 # browser test: sign up → pick a seat → pay → CONFIRMED
 ```
+
+Demos (each runs against the live stack through Traefik and prints what it proves):
+`scripts/auth-demo.sh`, `scripts/catalog-demo.sh`, `scripts/booking-demo.sh`.
 
 Host ports: Traefik `8080` (dashboard `8081`), Postgres `5433`, Redis `6380`, RabbitMQ UI `15672`, all bound to
 `127.0.0.1`. Postgres and Redis use non-default ports so SeatSurge can run alongside other local projects.
