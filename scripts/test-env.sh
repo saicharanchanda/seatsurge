@@ -13,7 +13,7 @@ TEST_VHOST=seatsurge-test
 
 # Superuser over the container's local socket (trust auth inside the container; no password needed).
 "${COMPOSE[@]}" exec -T postgres sh -c "psql -qAt -U \"\$POSTGRES_USER\" -d postgres -c \"SELECT 1 FROM pg_database WHERE datname = '$TEST_DB'\" | grep -q 1 || psql -q -U \"\$POSTGRES_USER\" -d postgres -c 'CREATE DATABASE $TEST_DB'"
-"${COMPOSE[@]}" exec -T postgres sh -c "psql -q -v ON_ERROR_STOP=1 -U \"\$POSTGRES_USER\" -d $TEST_DB" <<'SQL'
+"${COMPOSE[@]}" exec -T postgres sh -c "PGOPTIONS=\"-c client_min_messages=warning\" psql -q -v ON_ERROR_STOP=1 -U \"\$POSTGRES_USER\" -d $TEST_DB" <<'SQL'
 REVOKE ALL ON SCHEMA public FROM PUBLIC;
 GRANT CONNECT ON DATABASE seatsurge_test TO auth_svc, catalog_svc, booking_svc;
 CREATE SCHEMA IF NOT EXISTS auth    AUTHORIZATION auth_svc;

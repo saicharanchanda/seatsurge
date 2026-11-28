@@ -368,3 +368,52 @@ services:
       resources:
         limits: { memory: 192m }
     logging: *default-logging
+
+  # Consumes booking.created: payment simulation, confirm/fail, tickets, expiry sweep (ADR-0006).
+  # Not routed by Traefik. Scale with `--scale worker=3`: competing consumers on one queue.
+  worker:
+    build:
+      context: ../..
+      dockerfile: services/worker/Dockerfile
+    image: seatsurge/worker:dev
+    profiles: [core]
+    restart: unless-stopped
+    environment:
+      <<: *rabbit-env
+      SERVICE_NAME: worker
+      ENVIRONMENT: ${ENVIRONMENT:-local}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      DB_NAME: ${POSTGRES_DB}
+      # Part of the booking context (ADR-0006 §5): uses the booking schema's role.
+      DB_USER: booking_svc
+      DB_PASSWORD: ${BOOKING_DB_PASSWORD:?set BOOKING_DB_PASSWORD in .env}
+      DB_POOL_SIZE: ${WORKER_DB_POOL_SIZE:-5}
+      DB_MAX_OVERFLOW: ${DB_MAX_OVERFLOW:-5}
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}
+      HOLD_REDIS_DB: "2"
+      WORKER_PREFETCH: ${WORKER_PREFETCH:-10}
+      WORKER_MAX_ATTEMPTS: ${WORKER_MAX_ATTEMPTS:-5}
+      PAYMENT_LATENCY_MS_MIN: ${PAYMENT_LATENCY_MS_MIN:-200}
+      PAYMENT_LATENCY_MS_MAX: ${PAYMENT_LATENCY_MS_MAX:-800}
+      PAYMENT_DECLINE_RATE: ${PAYMENT_DECLINE_RATE:-0.1}
+      PAYMENT_ERROR_RATE: ${PAYMENT_ERROR_RATE:-0.05}
+      PENDING_PAYMENT_TIMEOUT_S: ${PENDING_PAYMENT_TIMEOUT_S:-900}
+      SWEEP_INTERVAL_S: ${SWEEP_INTERVAL_S:-30}
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+    networks: [backend]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    stop_grace_period: 30s   # > WORKER_DRAIN_TIMEOUT_S (20 s): in-flight payments finish before SIGKILL
+    deploy:
+      resources:
+        limits: { memory: 192m }
+    logging: *default-logging
