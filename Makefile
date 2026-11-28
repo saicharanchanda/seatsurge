@@ -13,7 +13,7 @@ PY_PACKAGES := libs/common $(patsubst %/pyproject.toml,%,$(wildcard services/*/p
 # Services with Alembic migrations (have an alembic.ini).
 MIGRATED_SERVICES := $(patsubst services/%/alembic.ini,%,$(wildcard services/*/alembic.ini))
 
-.PHONY: help env sync up up-obs down nuke ps logs migrate seed admin test-env test test-unit test-integration lint fmt loadtest
+.PHONY: help env sync up up-obs down nuke ps logs migrate seed admin test-env test test-unit test-integration lint fmt frontend-deps e2e loadtest
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  \033[36m%-18s\033[0m %s\n", $$1, $$2}'
@@ -89,23 +89,35 @@ endef
 test-env: .env ## Create/migrate the isolated test database and RabbitMQ vhost (needs `make up`)
 	@bash scripts/test-env.sh
 
-test: test-env ## Unit + integration tests (integration needs `make up`)
+test: test-env ## Unit + integration tests (integration needs `make up`), frontend vitest
 	$(call run_per_package,pytest)
+	@echo "==> vitest [frontend]"
+	@cd frontend && npm run --silent test
 
 test-unit: ## Unit tests only (no containers needed)
 	$(call run_per_package,pytest -m 'not integration')
+	@cd frontend && npm run --silent test
 
 test-integration: test-env ## Integration tests against the running stack
 	$(call run_per_package,pytest -m integration)
 
-lint: ## ruff (lint + format check), mypy; eslint once the frontend exists
+lint: ## ruff (lint + format check), mypy; frontend eslint + prettier + tsc
 	$(UV) run --all-packages ruff check .
 	$(UV) run --all-packages ruff format --check .
 	$(call run_per_package,mypy)
+	@echo "==> eslint + prettier + tsc [frontend]"
+	@cd frontend && npm run --silent lint && npm run --silent typecheck
 
 fmt: ## Auto-format and auto-fix lint issues
 	$(UV) run ruff format .
 	$(UV) run ruff check --fix .
+	cd frontend && npm run --silent format
+
+frontend-deps: ## Install the frontend's locked npm dependencies (npm ci)
+	cd frontend && npm ci --no-audit --no-fund
+
+e2e: .env ## Playwright happy path (official image) against the running stack; payments forced to succeed
+	@bash scripts/e2e.sh
 
 loadtest: ## k6 flash-sale scenario (Phase 7)
 	@echo "loadtest: not implemented yet (k6 scenarios arrive in Phase 7)"
