@@ -1,0 +1,42 @@
+# Traefik static configuration (local Compose). On AKS this role moves to an ingress controller.
+entryPoints:
+  web:
+    address: ":8080"
+    http:
+      # Applied to every route on the public entry point.
+      middlewares:
+        - security-headers@file
+        - body-limit@file
+  traefik:
+    address: ":8081"   # dashboard + /ping (healthcheck); published on 127.0.0.1 only
+
+api:
+  dashboard: true      # served on the "traefik" entry point via the router in dynamic.yml
+
+ping:
+  entryPoint: traefik
+
+providers:
+  docker:
+    exposedByDefault: false        # a container is routed only if it sets traefik.enable=true
+    network: seatsurge_edge
+  file:
+    filename: /etc/traefik/dynamic.yml
+    watch: false
+
+log:
+  level: INFO
+  format: json
+
+accessLog:
+  format: json
+  fields:
+    headers:
+      defaultMode: drop
+      names:
+        X-Request-Id: keep
+        User-Agent: keep
+
+global:
+  checkNewVersion: false
+  sendAnonymousUsage: false

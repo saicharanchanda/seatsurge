@@ -1,0 +1,26 @@
+# Traefik dynamic configuration: shared middlewares and the dashboard router.
+http:
+  routers:
+    dashboard:
+      entryPoints: [traefik]
+      rule: "PathPrefix(`/api`) || PathPrefix(`/dashboard`)"
+      service: api@internal
+
+  middlewares:
+    security-headers:
+      headers:
+        # HSTS is only sent on HTTPS requests; it takes effect once TLS is added.
+        stsSeconds: 31536000
+        stsIncludeSubdomains: true
+        contentTypeNosniff: true
+        frameDeny: true
+        referrerPolicy: strict-origin-when-cross-origin
+        contentSecurityPolicy: "default-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'self'"
+        permissionsPolicy: "camera=(), microphone=(), geolocation=()"
+        customResponseHeaders:
+          Server: ""            # don't advertise the proxy
+          X-Powered-By: ""
+
+    body-limit:
+      buffering:
+        maxRequestBodyBytes: 1048576   # 1 MiB: nothing in this API needs more
