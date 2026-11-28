@@ -17,6 +17,7 @@ deployed to Azure AKS.
 - [Architecture](docs/architecture.md)
 - [Roadmap](docs/roadmap.md)
 - [Decisions (ADRs)](docs/adr/)
+- [Engineering standards](docs/engineering-standards.md)
 
 ## Quick start (local)
 ```bash

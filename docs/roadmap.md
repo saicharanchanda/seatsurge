@@ -1,9 +1,9 @@
 # SeatSurge — Roadmap
 
-Work top to bottom. One item at a time. Tick `[x]` when the Definition of Done in `docs/engineering-standards.md` is met.
+Work top to bottom. One item at a time. Tick `[x]` when the Definition of Done in [`docs/engineering-standards.md`](engineering-standards.md) is met.
 
 ## Phase 0 — Foundation
-- [x] Repo skeleton per `docs/engineering-standards.md` layout; `.gitignore`, `.env.example`, `Makefile`, `README.md`
+- [x] Repo skeleton per the `docs/engineering-standards.md` layout; `.gitignore`, `.env.example`, `Makefile`, `README.md`
 - [x] `libs/common`: settings (pydantic-settings), JSON logging, error model, DB session factory, Redis client
 - [x] Compose `core` profile: Traefik, Postgres 17 (init script creating schemas + per-service roles), Redis, RabbitMQ
 - [x] Hello-world FastAPI service template with `/healthz`, `/readyz`, Dockerfile (multi-stage, non-root)
