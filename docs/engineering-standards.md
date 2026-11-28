@@ -124,6 +124,7 @@ make down          # stop everything (keeps volumes)
 make nuke          # stop + delete volumes (destroys data; needs CONFIRM=yes)
 make migrate       # run Alembic migrations for all services
 make seed          # load demo venues/events/shows
+make admin email=… # create or promote an admin (prompts for the password; never pass it as an argument)
 make test          # unit + integration tests
 make lint          # ruff, mypy, eslint
 make logs s=<svc>  # follow logs of one service

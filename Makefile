@@ -13,7 +13,7 @@ PY_PACKAGES := libs/common $(patsubst %/pyproject.toml,%,$(wildcard services/*/p
 # Services with Alembic migrations (have an alembic.ini).
 MIGRATED_SERVICES := $(patsubst services/%/alembic.ini,%,$(wildcard services/*/alembic.ini))
 
-.PHONY: help env sync up up-obs down nuke ps logs migrate seed test test-unit test-integration lint fmt loadtest
+.PHONY: help env sync up up-obs down nuke ps logs migrate seed admin test test-unit test-integration lint fmt loadtest
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  \033[36m%-18s\033[0m %s\n", $$1, $$2}'
@@ -62,6 +62,18 @@ migrate: .env ## Run Alembic migrations for every service that has them (in its 
 
 seed: ## Load demo venues/events/shows (Phase 2)
 	@echo "seed: not implemented yet (catalog seed data arrives in Phase 2)"
+
+admin: .env ## Create or promote an admin: make admin email=you@example.com (prompts for the password)
+	@if [ -z "$${email:-}" ]; then echo "Usage: make admin email=<address>" >&2; exit 1; fi
+	@# Terminal: allocate a TTY for the hidden prompt (through winpty under Git Bash's mintty).
+	@# Piped stdin: no TTY, the CLI reads one line. The email reaches the shell as an environment
+	@# variable, so the shell quotes it; make never pastes it into the command line.
+	@prefix=""; tty="-T"; \
+	if [ -t 0 ] && [ -t 1 ]; then \
+	  tty=""; \
+	  if [ -n "$${MSYSTEM:-}" ] && command -v winpty >/dev/null 2>&1; then prefix="winpty"; fi; \
+	fi; \
+	$$prefix $(COMPOSE) --profile core run --rm --no-deps $$tty auth python -m app.cli create-admin --email "$$email"
 
 # --- quality -------------------------------------------------------------------
 
