@@ -67,8 +67,13 @@ Booking never reads catalog tables: it calls catalog's internal `GET /shows/{id}
 3. The outbox relay (`booking-relay`, same image) publishes `booking.created` to RabbitMQ with publisher
    confirms, claiming rows with `FOR UPDATE SKIP LOCKED` so several relays can run (transactional outbox, so
    the database and the queue can't disagree; delivery is at-least-once).
-4. The worker simulates payment (with configurable latency and failure rate), then marks the booking `CONFIRMED`
-   and generates the ticket, or marks it `FAILED` and frees the seats.
+4. The worker (ADR-0006) simulates payment (configurable latency, decline and error rates), then marks the
+   booking `CONFIRMED` and issues a ticket, or marks it `FAILED` and deletes its `booking_seats` rows so the
+   seats can be sold again. It acts only if the booking is still `PENDING_PAYMENT`, so duplicates are no-ops.
+   Transient errors are retried through TTL retry queues (1 s, 5 s, 25 s, …); after `WORKER_MAX_ATTEMPTS`, or
+   at once for a malformed message, the message goes to the dead-letter queue.
+5. An expiry sweeper in the worker turns `PENDING_PAYMENT` bookings older than `PENDING_PAYMENT_TIMEOUT_S`
+   into `EXPIRED` and frees their seats.
 
 Why both Redis and Postgres: Redis absorbs the stampede cheaply and gives instant feedback; the
 Postgres unique constraint is the source of truth that makes double-selling impossible even if Redis
@@ -90,6 +95,7 @@ booking.bookings(id, user_id, show_id, status, amount_paise, idempotency_key, re
                  UNIQUE(user_id, idempotency_key))
 booking.booking_seats(booking_id, seat_id, show_id, category, label, price_paise, UNIQUE(show_id, seat_id))
 booking.outbox(id bigserial, aggregate_id, type, payload jsonb, headers jsonb, created_at, published_at)
+booking.tickets(booking_id pk, code unique, qr_payload, issued_at)                -- written by the worker
 ```
 
 ## 5. Security model

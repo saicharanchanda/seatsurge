@@ -39,10 +39,13 @@ Work top to bottom. One item at a time. Tick `[x]` when the Definition of Done i
 - [x] `scripts/booking-demo.sh`: two users race for one seat, confirm, replay, availability
 
 ## Phase 4 — Worker
-- [ ] Consumer with ack/nack, retries, dead-letter queue
-- [ ] Payment simulator (configurable latency + failure rate)
-- [ ] Confirm / fail booking, release seats on failure, generate ticket record
-- [ ] Graceful shutdown
+- [x] ADR-0006: retries, DLQ, idempotency, DB access
+- [x] Consumer with manual ack, prefetch, TTL retry queues with backoff, dead-letter queue (poison → DLQ at once)
+- [x] Payment simulator (configurable latency, decline rate, transient error rate)
+- [x] Confirm / fail booking, release seats on failure, generate ticket record (code + QR payload)
+- [x] Expiry sweeper: unpaid PENDING_PAYMENT → EXPIRED, seats released
+- [x] Graceful shutdown (cancel consumer, drain in-flight, close); `/healthz`, `/readyz`, `/metrics`
+- [x] `scripts/booking-demo.sh` follows the booking to CONFIRMED / FAILED
 
 ## Phase 5 — Frontend
 - [ ] Auth pages (signup, login, logout) using cookie session + CSRF
