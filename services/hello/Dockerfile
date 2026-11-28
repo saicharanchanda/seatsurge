@@ -37,8 +37,9 @@ ARG SERVICE
 RUN groupadd --system --gid 10001 app \
  && useradd --system --uid 10001 --gid app --no-create-home --shell /usr/sbin/nologin app
 COPY --from=builder /opt/venv /opt/venv
-# Code owned by root and read-only for the app user: a compromised process can't rewrite itself.
-COPY services/${SERVICE}/app /srv/app
+# Code (app/ plus migrations/ and alembic.ini where present) owned by root and read-only for the app
+# user: a compromised process can't rewrite itself. .dockerignore keeps tests and docs out.
+COPY services/${SERVICE}/ /srv/
 WORKDIR /srv
 ENV PATH=/opt/venv/bin:$PATH \
     PYTHONDONTWRITEBYTECODE=1 \

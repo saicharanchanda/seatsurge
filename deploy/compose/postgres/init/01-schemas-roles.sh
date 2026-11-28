@@ -36,10 +36,11 @@ CREATE SCHEMA auth    AUTHORIZATION auth_svc;
 CREATE SCHEMA catalog AUTHORIZATION catalog_svc;
 CREATE SCHEMA booking AUTHORIZATION booking_svc;
 
--- Unqualified table names resolve to the service's own schema.
-ALTER ROLE auth_svc    SET search_path = auth;
-ALTER ROLE catalog_svc SET search_path = catalog;
-ALTER ROLE booking_svc SET search_path = booking;
+-- Unqualified names resolve to the service's own schema first, then public (for extension types and
+-- operators such as citext). Service roles have USAGE but not CREATE on public, so they cannot add objects there.
+ALTER ROLE auth_svc    SET search_path = auth, public;
+ALTER ROLE catalog_svc SET search_path = catalog, public;
+ALTER ROLE booking_svc SET search_path = booking, public;
 ALTER ROLE hello_svc   SET search_path = '';
 
 -- Extensions the services will need (installed by the superuser, used inside each schema).

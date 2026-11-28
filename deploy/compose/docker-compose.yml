@@ -8,6 +8,12 @@ x-logging: &default-logging
     max-size: "10m"
     max-file: "3"
 
+# Session settings every service must agree on (ADR-0003). Merge into a service with `<<: *session-env`.
+x-session-env: &session-env
+  SESSION_REDIS_DB: "0"
+  SESSION_IDLE_TTL_S: ${SESSION_IDLE_TTL_S:-28800}
+  SESSION_ABSOLUTE_TTL_S: ${SESSION_ABSOLUTE_TTL_S:-604800}
+
 networks:
   edge:       # Traefik <-> services
     name: seatsurge_edge
@@ -172,4 +178,56 @@ services:
     deploy:
       resources:
         limits: { memory: 256m }
+    logging: *default-logging
+
+  auth:
+    build:
+      context: ../..
+      dockerfile: services/auth/Dockerfile
+    image: seatsurge/auth:dev
+    profiles: [core]
+    restart: unless-stopped
+    environment:
+      <<: *session-env
+      SERVICE_NAME: auth
+      ENVIRONMENT: ${ENVIRONMENT:-local}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      ROOT_PATH: /api/auth
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      DB_NAME: ${POSTGRES_DB}
+      DB_USER: auth_svc
+      DB_PASSWORD: ${AUTH_DB_PASSWORD:?set AUTH_DB_PASSWORD in .env}
+      DB_POOL_SIZE: ${DB_POOL_SIZE:-5}
+      DB_MAX_OVERFLOW: ${DB_MAX_OVERFLOW:-5}
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}
+      RATELIMIT_REDIS_DB: "3"
+      COOKIE_SECURE: ${COOKIE_SECURE:-true}
+      LOGIN_IP_LIMIT: ${LOGIN_IP_LIMIT:-20}
+      LOGIN_ACCOUNT_LIMIT: ${LOGIN_ACCOUNT_LIMIT:-10}
+      SIGNUP_IP_LIMIT: ${SIGNUP_IP_LIMIT:-10}
+      LOCKOUT_THRESHOLD: ${LOCKOUT_THRESHOLD:-5}
+      LOCKOUT_DURATION_S: ${LOCKOUT_DURATION_S:-900}
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    networks: [edge, backend]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    stop_grace_period: 30s
+    labels:
+      traefik.enable: "true"
+      traefik.http.routers.auth.entrypoints: web
+      traefik.http.routers.auth.rule: "Path(`/api/auth`) || PathPrefix(`/api/auth/`)"
+      traefik.http.routers.auth.middlewares: auth-strip
+      traefik.http.middlewares.auth-strip.stripprefix.prefixes: /api/auth
+      traefik.http.services.auth.loadbalancer.server.port: "8000"
+    deploy:
+      resources:
+        # Argon2id uses ~19 MiB per concurrent hash on top of the app; 384m leaves headroom.
+        limits: { memory: 384m }
     logging: *default-logging

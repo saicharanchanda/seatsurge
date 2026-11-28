@@ -10,6 +10,8 @@ UV      ?= uv
 COMPOSE := docker compose --env-file .env -f deploy/compose/docker-compose.yml
 # Python packages with their own tests and type-checking: libs/common + every service.
 PY_PACKAGES := libs/common $(patsubst %/pyproject.toml,%,$(wildcard services/*/pyproject.toml))
+# Services with Alembic migrations (have an alembic.ini).
+MIGRATED_SERVICES := $(patsubst services/%/alembic.ini,%,$(wildcard services/*/alembic.ini))
 
 .PHONY: help env sync up up-obs down nuke ps logs migrate seed test test-unit test-integration lint fmt loadtest
 
@@ -29,8 +31,9 @@ sync: ## Install/refresh Python deps from uv.lock into .venv
 
 # --- stack -------------------------------------------------------------------
 
-up: .env ## Start core stack (traefik, postgres, redis, rabbitmq, services) and wait until healthy
+up: .env ## Start core stack (traefik, postgres, redis, rabbitmq, services), wait until healthy, migrate
 	$(COMPOSE) --profile core up -d --build --wait
+	@$(MAKE) migrate
 
 up-obs: .env ## Start core + observability stack (Phase 6)
 	@echo "up-obs: not implemented yet (observability stack lands in Phase 6)"
@@ -51,8 +54,11 @@ logs: .env ## Follow logs of one service: make logs s=<svc>
 
 # --- data ----------------------------------------------------------------------
 
-migrate: ## Run Alembic migrations for all services (Phase 1)
-	@echo "migrate: not implemented yet (first migrations arrive with auth in Phase 1)"
+migrate: .env ## Run Alembic migrations for every service that has them (in its own image, as its own DB role)
+	@for svc in $(MIGRATED_SERVICES); do \
+	  echo "==> alembic upgrade head [$$svc]"; \
+	  $(COMPOSE) --profile core run --rm --no-deps -T $$svc alembic upgrade head; \
+	done
 
 seed: ## Load demo venues/events/shows (Phase 2)
 	@echo "seed: not implemented yet (catalog seed data arrives in Phase 2)"
