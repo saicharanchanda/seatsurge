@@ -37,6 +37,15 @@ class ServiceSettings(BaseSettings):
     db_max_overflow: int = Field(default=5, ge=0)
     db_pool_timeout_s: float = Field(default=5.0, gt=0)
     db_connect_timeout_s: float = Field(default=3.0, gt=0)
+    # Replace pooled connections older than this, so a connection idle for a long time is never the one
+    # a request (or /readyz) gets first. Well under typical idle cut-offs of proxies and NAT (often 1 h+).
+    db_pool_recycle_s: int = Field(default=1800, ge=1)
+
+    # /readyz: each DB check attempt gets its own timeout and is retried once; the whole readiness
+    # check (all dependencies, in parallel) must finish within readiness_timeout_s.
+    readiness_timeout_s: float = Field(default=5.0, gt=0)
+    readiness_db_attempt_timeout_s: float = Field(default=2.0, gt=0)
+    readiness_db_retries: int = Field(default=1, ge=0)
 
     redis_host: str = "localhost"
     redis_port: int = Field(default=6379, ge=1, le=65535)

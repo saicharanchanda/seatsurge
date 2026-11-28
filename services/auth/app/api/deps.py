@@ -47,8 +47,14 @@ def client_ip(request: Request) -> str:
 
 def readiness_checks(request: Request) -> dict[str, Check]:
     state = request.app.state
+    settings: Settings = state.settings
     return {
-        "postgres": partial(db.ping, state.db_engine),
+        "postgres": partial(
+            db.ping,
+            state.db_engine,
+            timeout_s=settings.readiness_db_attempt_timeout_s,
+            retries=settings.readiness_db_retries,
+        ),
         "redis": partial(redis.ping, state.redis_sessions),
     }
 

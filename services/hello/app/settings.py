@@ -10,7 +10,6 @@ class Settings(ServiceSettings):
     # Path prefix Traefik routes to this service (it strips it before forwarding). FastAPI uses it
     # so /docs and OpenAPI links are correct when served behind the proxy.
     root_path: str = ""
-    readiness_timeout_s: float = 2.0
 
 
 @lru_cache

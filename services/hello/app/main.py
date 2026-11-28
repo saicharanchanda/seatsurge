@@ -28,6 +28,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        app.state.settings = settings
         # Creating these does not connect yet; connections open lazily from the pools.
         app.state.db_engine = create_engine(settings)
         app.state.redis = create_redis(settings)

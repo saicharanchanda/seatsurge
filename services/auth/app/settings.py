@@ -10,7 +10,6 @@ from seatsurge_common.settings import ServiceSettings
 class Settings(ServiceSettings):
     service_name: str = "auth"
     root_path: str = ""
-    readiness_timeout_s: float = 2.0
 
     # Session cookie. Secure must stay on outside tests: browsers and curl treat http://localhost
     # as a secure origin, so local development works with it enabled.

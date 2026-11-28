@@ -31,6 +31,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        app.state.settings = settings
         state = app.state
         state.db_engine = create_engine(settings)
         state.session_factory = create_session_factory(state.db_engine)
