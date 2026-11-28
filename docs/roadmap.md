@@ -20,11 +20,13 @@ Work top to bottom. One item at a time. Tick `[x]` when the Definition of Done i
 - [x] Tests: happy path, wrong password, lockout, expired session, CSRF missing
 
 ## Phase 2 — Catalog
-- [ ] Venues, seats, events, shows models + migrations
-- [ ] Public read APIs (list events, filter by city/date/category, show detail, seat map)
-- [ ] Admin write APIs (role-protected)
-- [ ] Cache-aside with invalidation; cache hit/miss metrics
-- [ ] `make seed` with realistic Hyderabad venues and events
+- [x] Venues, seats, events, shows models + migrations
+- [x] Public read APIs (list events, filter by city/date/category/language + pagination, event detail, show detail, seat map)
+- [x] Admin write APIs (role-protected)
+- [x] Cache-aside with invalidation; cache hit/miss metrics (ADR-0004)
+- [x] `make seed` with realistic Hyderabad venues and events
+- [x] `make admin email=…` to create or promote an admin (password prompted, never an argument)
+- [x] `scripts/catalog-demo.sh`: cold read, cached read, admin edit, read after invalidation
 
 ## Phase 3 — Booking (the core)
 - [ ] Seat holds with Redis NX+TTL, release, expiry
