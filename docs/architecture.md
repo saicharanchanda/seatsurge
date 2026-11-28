@@ -34,13 +34,13 @@ double-sell a seat.
 |---|---|---|---|
 | auth | signup, login, logout, `/me`, roles; the only session writer (ADR-0003) | `auth.users` (incl. lockout state); sessions in Redis db0; rate-limit counters in Redis db3 | Postgres, Redis |
 | catalog | venues, events, shows, seat maps, availability view | `catalog.*` | Postgres, Redis db1 (cache) |
-| booking | hold seats, release, confirm, list my bookings | `booking.bookings`, `booking.booking_seats`, `booking.outbox` | Postgres, Redis db2, RabbitMQ, catalog (read) |
-| worker | process `booking.confirmed` events | updates booking status, ticket records | RabbitMQ, Postgres |
+| booking | hold seats, release, confirm, availability, my bookings; outbox relay process (ADR-0005) | `booking.bookings`, `booking.booking_seats`, `booking.outbox`; holds in Redis db2 | Postgres, Redis db2, RabbitMQ (relay only), catalog internal `GET /shows/{id}` |
+| worker | process `booking.created` events: payment simulation, confirm/fail, tickets, expiry sweep | updates booking status, `booking.tickets` | RabbitMQ, Postgres, Redis db2 |
 | frontend | UI | — | APIs via Traefik |
 
-Other services validate sessions by calling auth's internal `/internal/session` endpoint, with the result
-cached for a short time; or by reading the session from Redis db0 through a shared `libs/common` dependency.
-Pick one in ADR-0003 when building auth. (ADR-0002 records the one-database, schema-per-service decision.)
+Other services validate sessions by reading them from Redis db0 through a shared `libs/common` dependency
+(ADR-0003). ADR-0002 records the one-database, schema-per-service decision.
+Booking never reads catalog tables: it calls catalog's internal `GET /shows/{id}` (ADR-0005).
 
 ## 3. Core flows
 
@@ -52,17 +52,21 @@ Pick one in ADR-0003 when building auth. (ADR-0002 records the one-database, sch
    same for "no such user" and "wrong password".
 
 ### Hold → confirm (the critical path)
-1. `POST /api/booking/holds {show_id, seat_ids[]}`
-   - For each seat: `SET seat:{show}:{seat} {hold_id} NX PX 300000`. If any fails, release the ones
-     already taken and return `409 Conflict` with the unavailable seats.
-   - Record the hold (Redis hash) with its expiry. Return `hold_id` + `expires_at`.
+1. `POST /api/booking/holds {show_id, seat_ids[]}` (≤ 10 seats, one active hold per user per show)
+   - Validate the show (scheduled, in the future) and the seats (part of its venue) via catalog.
+   - One Lua script, atomically: if any `seat:{show}:{seat}` key exists, return the taken seats and write
+     nothing (`409`); otherwise `SET … {hold_id} PX 300000` on every seat and record the hold. No partial
+     holds and nothing to roll back.
+   - Then check Postgres for seats already sold (release the hold and `409` if any). Return `hold_id` + `expires_at`.
 2. `POST /api/booking/bookings {hold_id}` with an `Idempotency-Key` header
    - Verify that the hold still belongs to this user and hasn't expired.
    - One Postgres transaction: insert `bookings` (status `PENDING_PAYMENT`) + `booking_seats`,
      which carries a **unique constraint `(show_id, seat_id)`**, + an `outbox` row.
    - On commit, release the Redis locks (the seats are now taken in the DB).
-3. An outbox relay publishes `booking.confirmed` to RabbitMQ (transactional outbox, so the database and
-   the queue can't disagree).
+   - Same key + same body → the stored booking (201, `Idempotent-Replayed: true`); different body → `409`.
+3. The outbox relay (`booking-relay`, same image) publishes `booking.created` to RabbitMQ with publisher
+   confirms, claiming rows with `FOR UPDATE SKIP LOCKED` so several relays can run (transactional outbox, so
+   the database and the queue can't disagree; delivery is at-least-once).
 4. The worker simulates payment (with configurable latency and failure rate), then marks the booking `CONFIRMED`
    and generates the ticket, or marks it `FAILED` and frees the seats.
 
@@ -82,9 +86,10 @@ catalog.venues(id, name, city, address)
 catalog.seats(id, venue_id, section, row, number, category)   -- the physical seat map
 catalog.events(id, title, category, description, language, duration_min)
 catalog.shows(id, event_id, venue_id, starts_at, price_by_category jsonb, status)
-booking.bookings(id, user_id, show_id, status, amount_paise, idempotency_key unique, created_at)
-booking.booking_seats(booking_id, show_id, seat_id, UNIQUE(show_id, seat_id))
-booking.outbox(id, aggregate_id, type, payload jsonb, created_at, published_at)
+booking.bookings(id, user_id, show_id, status, amount_paise, idempotency_key, request_hash, created_at, updated_at,
+                 UNIQUE(user_id, idempotency_key))
+booking.booking_seats(booking_id, seat_id, show_id, category, label, price_paise, UNIQUE(show_id, seat_id))
+booking.outbox(id bigserial, aggregate_id, type, payload jsonb, headers jsonb, created_at, published_at)
 ```
 
 ## 5. Security model

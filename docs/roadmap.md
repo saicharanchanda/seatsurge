@@ -29,11 +29,14 @@ Work top to bottom. One item at a time. Tick `[x]` when the Definition of Done i
 - [x] `scripts/catalog-demo.sh`: cold read, cached read, admin edit, read after invalidation
 
 ## Phase 3 — Booking (the core)
-- [ ] Seat holds with Redis NX+TTL, release, expiry
-- [ ] Booking confirmation: transaction, unique constraint, idempotency key
-- [ ] Transactional outbox + relay → RabbitMQ
-- [ ] Availability endpoint (DB + active holds)
-- [ ] **Concurrency test:** 200 parallel holds on one seat → exactly 1 success
+- [x] ADR-0005: holds, idempotent confirmation, outbox
+- [x] Seat holds with Redis NX+TTL (one Lua script, all-or-nothing), release, expiry
+- [x] Booking confirmation: transaction, unique constraint, idempotency key
+- [x] Transactional outbox + relay → RabbitMQ (publisher confirms, SKIP LOCKED, crash-safe)
+- [x] Availability endpoint (DB + active holds)
+- [x] My bookings + booking detail (owner only; admins see all)
+- [x] **Concurrency tests:** 200 parallel holds on one seat → exactly 1 success; 50 parallel confirms on overlapping seats → no seat sold twice
+- [x] `scripts/booking-demo.sh`: two users race for one seat, confirm, replay, availability
 
 ## Phase 4 — Worker
 - [ ] Consumer with ack/nack, retries, dead-letter queue

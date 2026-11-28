@@ -125,6 +125,7 @@ make nuke          # stop + delete volumes (destroys data; needs CONFIRM=yes)
 make migrate       # run Alembic migrations for all services
 make seed          # load demo venues/events/shows
 make admin email=… # create or promote an admin (prompts for the password; never pass it as an argument)
+make test-env      # create/migrate the isolated test DB (seatsurge_test) and RabbitMQ vhost; run by make test
 make test          # unit + integration tests
 make lint          # ruff, mypy, eslint
 make logs s=<svc>  # follow logs of one service
@@ -134,7 +135,7 @@ make loadtest      # k6 flash-sale scenario
 Local URLs (via Traefik on :8080): app `http://localhost:8080`, API `http://localhost:8080/api/<svc>`,
 Grafana `http://localhost:3000`, RabbitMQ UI `http://localhost:15672`, Traefik dashboard `http://localhost:8081`.
 Host-side data ports (non-default so SeatSurge runs alongside other projects): Postgres `127.0.0.1:5433`,
-Redis `127.0.0.1:6380`. Inside the Compose network, services use `postgres:5432` and `redis:6379`.
+Redis `127.0.0.1:6380`, RabbitMQ AMQP `127.0.0.1:5673`. Inside the Compose network, services use `postgres:5432` and `redis:6379`.
 
 ## Definition of done
 
