@@ -58,6 +58,7 @@ class AppError(Exception):
         code: str | None = None,
         status_code: int | None = None,
         details: list[ErrorDetail] | None = None,
+        headers: Mapping[str, str] | None = None,
     ) -> None:
         super().__init__(message)
         self.message = message
@@ -66,6 +67,19 @@ class AppError(Exception):
         if status_code is not None:
             self.status_code = status_code
         self.details = details
+        self.headers = headers
+
+
+class UnauthorizedError(AppError):
+    """No valid session. Deliberately says nothing about *why* (expired, unknown, malformed)."""
+
+    status_code = 401
+    code = "not_authenticated"
+
+
+class ForbiddenError(AppError):
+    status_code = 403
+    code = "forbidden"
 
 
 class NotFoundError(AppError):
@@ -76,6 +90,14 @@ class NotFoundError(AppError):
 class ConflictError(AppError):
     status_code = 409
     code = "conflict"
+
+
+class RateLimitedError(AppError):
+    status_code = 429
+    code = "rate_limited"
+
+    def __init__(self, retry_after_s: int, message: str = "Too many requests, try again later") -> None:
+        super().__init__(message, headers={"Retry-After": str(max(1, retry_after_s))})
 
 
 def error_response(
@@ -105,7 +127,7 @@ def _status_code_slug(status_code: int) -> str:
 async def _handle_app_error(_: Request, exc: Exception) -> JSONResponse:
     if not isinstance(exc, AppError):
         raise exc
-    return error_response(exc.status_code, exc.code, exc.message, exc.details)
+    return error_response(exc.status_code, exc.code, exc.message, exc.details, headers=exc.headers)
 
 
 async def _handle_http_exception(_: Request, exc: Exception) -> JSONResponse:

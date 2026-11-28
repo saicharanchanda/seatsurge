@@ -44,6 +44,11 @@ class ServiceSettings(BaseSettings):
     redis_password: SecretStr | None = None
     redis_timeout_s: float = Field(default=2.0, gt=0)
 
+    # Sessions (ADR-0003): auth writes them, every service reads them. All services must agree.
+    session_redis_db: int = Field(default=0, ge=0, le=15)
+    session_idle_ttl_s: int = Field(default=8 * 3600, ge=1)  # sliding: refreshed on every request
+    session_absolute_ttl_s: int = Field(default=7 * 24 * 3600, ge=1)  # hard cap from login time
+
     @property
     def database_url(self) -> URL:
         """SQLAlchemy URL for asyncpg. ``URL`` escapes the password and hides it in ``repr``."""
