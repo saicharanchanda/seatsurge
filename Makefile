@@ -60,8 +60,8 @@ migrate: .env ## Run Alembic migrations for every service that has them (in its 
 	  $(COMPOSE) --profile core run --rm --no-deps -T $$svc alembic upgrade head; \
 	done
 
-seed: ## Load demo venues/events/shows (Phase 2)
-	@echo "seed: not implemented yet (catalog seed data arrives in Phase 2)"
+seed: .env ## Load Hyderabad demo venues/events/shows; `make seed reset=1` replaces existing catalog data
+	$(COMPOSE) --profile core run --rm --no-deps -T catalog python -m app.seed $(if $(reset),--reset,)
 
 admin: .env ## Create or promote an admin: make admin email=you@example.com (prompts for the password)
 	@if [ -z "$${email:-}" ]; then echo "Usage: make admin email=<address>" >&2; exit 1; fi
