@@ -40,7 +40,7 @@ double-sell a seat.
 
 Other services validate sessions by calling auth's internal `/internal/session` endpoint, with the result
 cached for a short time; or by reading the session from Redis db0 through a shared `libs/common` dependency.
-Pick one in ADR-0002 when building auth.
+Pick one in ADR-0003 when building auth. (ADR-0002 records the one-database, schema-per-service decision.)
 
 ## 3. Core flows
 

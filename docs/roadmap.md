@@ -3,14 +3,15 @@
 Work top to bottom. One item at a time. Tick `[x]` when the Definition of Done in `docs/engineering-standards.md` is met.
 
 ## Phase 0 — Foundation
-- [ ] Repo skeleton per `docs/engineering-standards.md` layout; `.gitignore`, `.env.example`, `Makefile`, `README.md`
-- [ ] `libs/common`: settings (pydantic-settings), JSON logging, error model, DB session factory, Redis client
-- [ ] Compose `core` profile: Traefik, Postgres 17 (init script creating schemas + per-service roles), Redis, RabbitMQ
-- [ ] Hello-world FastAPI service template with `/healthz`, `/readyz`, Dockerfile (multi-stage, non-root)
-- [ ] `make up / down / logs / lint / test` working
+- [x] Repo skeleton per `docs/engineering-standards.md` layout; `.gitignore`, `.env.example`, `Makefile`, `README.md`
+- [x] `libs/common`: settings (pydantic-settings), JSON logging, error model, DB session factory, Redis client
+- [x] Compose `core` profile: Traefik, Postgres 17 (init script creating schemas + per-service roles), Redis, RabbitMQ
+- [x] Hello-world FastAPI service template with `/healthz`, `/readyz`, Dockerfile (multi-stage, non-root)
+- [x] `make up / down / logs / lint / test` working
+- [x] ADR-0002: one Postgres, schema per service
 
 ## Phase 1 — Auth & sessions
-- [ ] ADR-0002: how other services validate sessions
+- [ ] ADR-0003: how other services validate sessions
 - [ ] `auth.users` model + Alembic migration
 - [ ] Signup (validation, Argon2id), login, logout, `/me`
 - [ ] Redis sessions, cookie flags, session rotation, CSRF token
