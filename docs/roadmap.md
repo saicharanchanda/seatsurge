@@ -59,6 +59,14 @@ Work top to bottom. One item at a time. Tick `[x]` when the Definition of Done i
 - [ ] k6 flash-sale scenario (1,000 virtual users, 100 seats); results + Grafana screenshots in `docs/results/`
 - [ ] Verify zero double bookings after the load test (SQL check)
 - [ ] Failure drills: kill Redis, kill worker, slow Postgres → document behaviour
+- [ ] Security review follow-ups (Low, from the Phase 1 review of `services/auth` + `libs/common`):
+  - [ ] Role changes take effect immediately: re-check the role from the DB for admin routes, or revoke the user's sessions when the role changes (today the role in the session is trusted until it expires, up to 7 days)
+  - [ ] Per-user session index (`user_sess:<user_id>`) so lockout, password reset and "log out everywhere" can revoke all of a user's sessions
+  - [ ] Per-service Redis ACL users: only auth may write `sess:*`; other services get `GETEX`/`EXPIRE` only (ADR-0003 safeguard 4)
+  - [ ] Restrict uvicorn `--forwarded-allow-ips` to Traefik's address/subnet instead of `*`
+  - [ ] Disable `/docs`, `/redoc`, `/openapi.json` outside local
+  - [ ] Keep `/readyz` (and `/metrics`) off the public Traefik routes; probe them on the internal port only
+  - [ ] Origin allow-list check on cookie-setting endpoints (`/login`, `/signup`) as a second layer against login CSRF
 
 ## Phase 8 — Kubernetes locally (kind)
 - [ ] Helm chart per service (or umbrella chart), probes, resources, PDBs, HPA
