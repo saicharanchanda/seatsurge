@@ -14,6 +14,13 @@ x-session-env: &session-env
   SESSION_IDLE_TTL_S: ${SESSION_IDLE_TTL_S:-28800}
   SESSION_ABSOLUTE_TTL_S: ${SESSION_ABSOLUTE_TTL_S:-604800}
 
+# RabbitMQ connection for booking (relay) and worker. Merge with `<<: *rabbit-env`.
+x-rabbit-env: &rabbit-env
+  RABBITMQ_HOST: rabbitmq
+  RABBITMQ_PORT: "5672"
+  RABBITMQ_USER: ${RABBITMQ_DEFAULT_USER}
+  RABBITMQ_PASSWORD: ${RABBITMQ_DEFAULT_PASS}
+
 networks:
   edge:       # Traefik <-> services
     name: seatsurge_edge
@@ -119,6 +126,8 @@ services:
       RABBITMQ_DEFAULT_PASS: ${RABBITMQ_DEFAULT_PASS:?set RABBITMQ_DEFAULT_PASS in .env}
     ports:
       - "127.0.0.1:${RABBITMQ_MGMT_PORT:-15672}:15672"
+      # AMQP for host-side integration tests (5673, not 5672, so it can run next to other projects).
+      - "127.0.0.1:${RABBITMQ_HOST_PORT:-5673}:5672"
     volumes:
       - rabbitmq-data:/var/lib/rabbitmq
     networks: [backend]
@@ -279,4 +288,83 @@ services:
     deploy:
       resources:
         limits: { memory: 256m }
+    logging: *default-logging
+
+  booking:
+    build:
+      context: ../..
+      dockerfile: services/booking/Dockerfile
+    image: seatsurge/booking:dev
+    profiles: [core]
+    restart: unless-stopped
+    environment: &booking-env
+      <<: [*session-env, *rabbit-env]
+      SERVICE_NAME: booking
+      ENVIRONMENT: ${ENVIRONMENT:-local}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      ROOT_PATH: /api/booking
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      DB_NAME: ${POSTGRES_DB}
+      DB_USER: booking_svc
+      DB_PASSWORD: ${BOOKING_DB_PASSWORD:?set BOOKING_DB_PASSWORD in .env}
+      DB_POOL_SIZE: ${BOOKING_DB_POOL_SIZE:-10}
+      DB_MAX_OVERFLOW: ${DB_MAX_OVERFLOW:-5}
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}
+      HOLD_REDIS_DB: "2"
+      HOLD_TTL_S: ${HOLD_TTL_S:-300}
+      HOLD_MAX_SEATS: ${HOLD_MAX_SEATS:-10}
+      AVAILABILITY_CACHE_TTL_MS: ${AVAILABILITY_CACHE_TTL_MS:-1000}
+      CATALOG_URL: http://catalog:8000
+      CATALOG_SHOW_CACHE_S: ${CATALOG_SHOW_CACHE_S:-5}
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      catalog: { condition: service_healthy }
+    networks: [edge, backend]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    stop_grace_period: 30s
+    labels:
+      traefik.enable: "true"
+      traefik.http.routers.booking.entrypoints: web
+      traefik.http.routers.booking.rule: "(Path(`/api/booking`) || PathPrefix(`/api/booking/`)) && !Path(`/api/booking/metrics`)"
+      traefik.http.routers.booking.middlewares: booking-strip
+      traefik.http.middlewares.booking-strip.stripprefix.prefixes: /api/booking
+      traefik.http.services.booking.loadbalancer.server.port: "8000"
+    deploy:
+      resources:
+        limits: { memory: 256m }
+    logging: *default-logging
+
+  # Outbox relay: same image as booking, different command (ADR-0005). Not routed by Traefik.
+  # Safe to scale (`--scale booking-relay=2`): rows are claimed with FOR UPDATE SKIP LOCKED.
+  booking-relay:
+    image: seatsurge/booking:dev
+    profiles: [core]
+    restart: unless-stopped
+    command: ["uvicorn", "app.relay:app", "--host", "0.0.0.0", "--port", "8000",
+              "--no-access-log", "--timeout-graceful-shutdown", "20"]
+    environment:
+      <<: *booking-env
+      SERVICE_NAME: booking
+      DB_POOL_SIZE: "2"
+      RELAY_BATCH_SIZE: ${RELAY_BATCH_SIZE:-100}
+    depends_on:
+      postgres: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+      booking: { condition: service_started }   # booking builds the image
+    networks: [backend]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    stop_grace_period: 30s
+    deploy:
+      resources:
+        limits: { memory: 192m }
     logging: *default-logging
