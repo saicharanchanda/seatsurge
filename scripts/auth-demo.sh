@@ -3,9 +3,11 @@
 #
 #   make up && ./scripts/auth-demo.sh
 #
-# Works in Git Bash on Windows and on Linux/macOS. Needs curl and python (to read JSON; no jq needed).
-# Override the target with AUTH_URL=http://host:port/api/auth.
+# Works in Git Bash on Windows and on Linux/macOS. Needs curl and Python 3 (to read JSON; no jq needed):
+# python3, python or "py -3", whichever works. Override the target with AUTH_URL=http://host:port/api/auth.
 set -euo pipefail
+# shellcheck source=lib/python.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib/python.sh"   # sets PY
 
 AUTH_URL="${AUTH_URL:-http://localhost:8080/api/auth}"
 EMAIL="demo-$(date +%s)-$RANDOM@example.com"
@@ -16,7 +18,7 @@ trap 'rm -rf "$WORK"' EXIT
 
 bold() { printf '\n\033[1m%s\033[0m\n' "$*"; }
 note() { printf '  \033[2m%s\033[0m\n' "$*"; }
-json() { python -c "import sys, json; d = json.load(sys.stdin); print($1)"; }
+json() { "${PY[@]}" -c "import sys, json; d = json.load(sys.stdin); print($1)"; }
 mask() { sed -E 's/(sid=)([A-Za-z0-9_-]{6})[A-Za-z0-9_-]+/\1\2…(hidden)/g'; }
 
 # request METHOD PATH [curl args...]: prints status + selected headers + body, sets $STATUS and $BODY.

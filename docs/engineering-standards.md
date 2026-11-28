@@ -20,7 +20,8 @@ built next.
 ## Development environment
 
 - Windows 11 with Docker Desktop, or Linux/macOS with Docker. Commands, scripts and Makefile recipes must
-  work in Git Bash on Windows as well as on Linux/macOS; use `python`, not `python3`.
+  work in Git Bash on Windows as well as on Linux/macOS. Shell scripts find Python by sourcing
+  `scripts/lib/python.sh` (python3, then python, then `py -3`) instead of hard-coding an interpreter name.
 - `.gitattributes` forces LF line endings for scripts and config that run inside Linux containers.
 - Tooling: Python 3.12+, `uv` for Python dependencies, Node 20+ for the frontend, `make` as the entry point.
 - Keep the Compose stack split into profiles (`core`, `obs`, `tools`) so the app runs on a small laptop
