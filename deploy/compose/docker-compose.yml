@@ -417,3 +417,26 @@ services:
       resources:
         limits: { memory: 192m }
     logging: *default-logging
+
+  # React app as static files on unprivileged nginx. Traefik serves it at `/`; the APIs stay at /api/*.
+  frontend:
+    build:
+      context: ../../frontend
+    image: seatsurge/frontend:dev
+    profiles: [core]
+    restart: unless-stopped
+    networks: [edge]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    labels:
+      traefik.enable: "true"
+      traefik.http.routers.frontend.entrypoints: web
+      traefik.http.routers.frontend.rule: "PathPrefix(`/`)"
+      traefik.http.routers.frontend.priority: "1"   # lowest: every /api/<svc> router wins over it
+      traefik.http.services.frontend.loadbalancer.server.port: "8080"
+    deploy:
+      resources:
+        limits: { memory: 64m }
+    logging: *default-logging
