@@ -1,0 +1,126 @@
+# SeatSurge — Architecture
+
+## 1. What the system does
+
+Users browse events, pick seats for a show, hold them for a few minutes, and confirm a booking.
+Payment is simulated; on success the user receives an e-ticket. Admins create venues, events and shows.
+
+The interesting part is the **flash sale**: a popular show opens and thousands of users try to grab
+the same few hundred seats at the same moment. The system must stay up, stay fast, and never
+double-sell a seat.
+
+## 2. Components
+
+```
+                         Browser (React)
+                               │
+                     Traefik  :8080  (TLS later, security headers, rate limits)
+          ┌──────────────┬─────┴────────┬────────────────┐
+          │              │              │                │
+     frontend       auth-svc       catalog-svc      booking-svc ──publish──► RabbitMQ ──► worker
+                       │              │                │                                 │
+                       │          cache-aside       seat holds                     payment sim,
+                       │              │             (Redis NX+TTL)                 e-ticket, notify
+                       ▼              ▼                ▼                                 │
+                    Redis  ◄──────────┴────────────────┘                                 │
+              db0 sessions · db1 cache · db2 seat locks · db3 rate limits                │
+                       │                                                                 │
+                 PostgreSQL  (schemas: auth · catalog · booking)  ◄──────────────────────┘
+
+  Every service ──OTLP──► Grafana Alloy ──► Prometheus (metrics) · Loki (logs) · Tempo (traces) ──► Grafana
+```
+
+| Service | Responsibility | Owns data | Talks to |
+|---|---|---|---|
+| auth | signup, login, logout, `/me`, roles, session validation | `auth.users`, `auth.login_attempts`; sessions in Redis db0 | Postgres, Redis |
+| catalog | venues, events, shows, seat maps, availability view | `catalog.*` | Postgres, Redis db1 (cache) |
+| booking | hold seats, release, confirm, list my bookings | `booking.bookings`, `booking.booking_seats`, `booking.outbox` | Postgres, Redis db2, RabbitMQ, catalog (read) |
+| worker | process `booking.confirmed` events | updates booking status, ticket records | RabbitMQ, Postgres |
+| frontend | UI | — | APIs via Traefik |
+
+Other services validate sessions by calling auth's internal `/internal/session` endpoint, with the result
+cached for a short time; or by reading the session from Redis db0 through a shared `libs/common` dependency.
+Pick one in ADR-0002 when building auth.
+
+## 3. Core flows
+
+### Login
+1. `POST /api/auth/login` with email + password → rate-limit check (Redis db3) → Argon2id verify.
+2. On success: create a random session id, store `{user_id, roles, csrf}` in Redis with TTL (e.g. 8h, sliding).
+3. Set the cookie `sid` (HttpOnly, Secure, SameSite=Lax) and return a CSRF token for the SPA to send in `X-CSRF-Token`.
+4. On failure: increment the counter; after N failures, lock the account for M minutes. The response is the
+   same for "no such user" and "wrong password".
+
+### Hold → confirm (the critical path)
+1. `POST /api/booking/holds {show_id, seat_ids[]}`
+   - For each seat: `SET seat:{show}:{seat} {hold_id} NX PX 300000`. If any fails, release the ones
+     already taken and return `409 Conflict` with the unavailable seats.
+   - Record the hold (Redis hash) with its expiry. Return `hold_id` + `expires_at`.
+2. `POST /api/booking/bookings {hold_id}` with an `Idempotency-Key` header
+   - Verify that the hold still belongs to this user and hasn't expired.
+   - One Postgres transaction: insert `bookings` (status `PENDING_PAYMENT`) + `booking_seats`,
+     which carries a **unique constraint `(show_id, seat_id)`**, + an `outbox` row.
+   - On commit, release the Redis locks (the seats are now taken in the DB).
+3. An outbox relay publishes `booking.confirmed` to RabbitMQ (transactional outbox, so the database and
+   the queue can't disagree).
+4. The worker simulates payment (with configurable latency and failure rate), then marks the booking `CONFIRMED`
+   and generates the ticket, or marks it `FAILED` and frees the seats.
+
+Why both Redis and Postgres: Redis absorbs the stampede cheaply and gives instant feedback; the
+Postgres unique constraint is the source of truth that makes double-selling impossible even if Redis
+misbehaves.
+
+### Catalog read
+Cache-aside: `GET show:{id}` from Redis db1, falling back to Postgres and then `SETEX` with a TTL. Admin writes
+invalidate the keys. Seat availability comes from booking (DB + active holds) and has a very short TTL.
+
+## 4. Data model (initial)
+
+```
+auth.users(id uuid pk, email citext unique, password_hash, role, is_locked_until, created_at)
+catalog.venues(id, name, city, address)
+catalog.seats(id, venue_id, section, row, number, category)   -- the physical seat map
+catalog.events(id, title, category, description, language, duration_min)
+catalog.shows(id, event_id, venue_id, starts_at, price_by_category jsonb, status)
+booking.bookings(id, user_id, show_id, status, amount_paise, idempotency_key unique, created_at)
+booking.booking_seats(booking_id, show_id, seat_id, UNIQUE(show_id, seat_id))
+booking.outbox(id, aggregate_id, type, payload jsonb, created_at, published_at)
+```
+
+## 5. Security model
+
+| Layer | Control |
+|---|---|
+| Edge | Traefik: security headers, request size limits, rate limiting; TLS later via cert-manager |
+| Identity | Argon2id, server-side sessions, cookie flags, CSRF, lockout, session rotation |
+| Authorization | Role check (`user`, `admin`) in a shared dependency; users only see their own bookings |
+| Data | Per-service Postgres roles scoped to their own schema; no superuser in app config |
+| Secrets | `.env` locally → Azure Key Vault + Workload Identity on AKS |
+| Containers | non-root, minimal base, read-only FS, no shell in the final stage where possible |
+| Supply chain (later) | gitleaks, Trivy, Checkov, ZAP in CI; pinned dependencies |
+| Network (AKS) | NetworkPolicies: only the services can reach the DB, only booking and worker can reach RabbitMQ |
+
+## 6. Observability model
+
+- **Traces:** one booking produces a single trace spanning booking → Postgres → Redis → RabbitMQ → worker.
+- **Metrics:** RED per route, Postgres pool usage, Redis latency, queue depth, business counters.
+- **Logs:** JSON to stdout, collected by Alloy into Loki, correlated to traces through `trace_id`.
+- **Dashboards:** Platform overview, per-service RED, Booking funnel, Flash-sale live view.
+- **SLOs (draft):** availability of `/bookings` ≥ 99.5%; p95 confirm latency < 500 ms;
+  payment processing lag < 30 s. Burn-rate alerts are defined in Prometheus rules.
+
+## 7. Scaling model
+
+| Component | Local | AKS (later) |
+|---|---|---|
+| API services | `docker compose --scale` | HPA on CPU / RPS |
+| worker | scale manually | KEDA on RabbitMQ queue length |
+| Nodes | — | cluster autoscaler |
+| Postgres | container | Azure Flexible Server (PITR backups) |
+| Redis | container | in-cluster with persistence, or Azure Managed Redis |
+
+## 8. Later: AI layer (not now)
+
+An internal **llm-gateway** service: provider-agnostic (Ollama locally, Azure OpenAI on Azure), rate limits,
+token and cost metrics, Redis response cache, fallback. It powers natural-language event search using
+**pgvector** in the existing Postgres. A possible bonus is an incident copilot that summarises alerts using Loki/Tempo data.

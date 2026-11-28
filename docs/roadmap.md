@@ -1,0 +1,74 @@
+# SeatSurge — Roadmap
+
+Work top to bottom. One item at a time. Tick `[x]` when the Definition of Done in `docs/engineering-standards.md` is met.
+
+## Phase 0 — Foundation
+- [ ] Repo skeleton per `docs/engineering-standards.md` layout; `.gitignore`, `.env.example`, `Makefile`, `README.md`
+- [ ] `libs/common`: settings (pydantic-settings), JSON logging, error model, DB session factory, Redis client
+- [ ] Compose `core` profile: Traefik, Postgres 17 (init script creating schemas + per-service roles), Redis, RabbitMQ
+- [ ] Hello-world FastAPI service template with `/healthz`, `/readyz`, Dockerfile (multi-stage, non-root)
+- [ ] `make up / down / logs / lint / test` working
+
+## Phase 1 — Auth & sessions
+- [ ] ADR-0002: how other services validate sessions
+- [ ] `auth.users` model + Alembic migration
+- [ ] Signup (validation, Argon2id), login, logout, `/me`
+- [ ] Redis sessions, cookie flags, session rotation, CSRF token
+- [ ] Login rate limiting + account lockout
+- [ ] Shared `current_user` / `require_role` dependency in `libs/common`
+- [ ] Tests: happy path, wrong password, lockout, expired session, CSRF missing
+
+## Phase 2 — Catalog
+- [ ] Venues, seats, events, shows models + migrations
+- [ ] Public read APIs (list events, filter by city/date/category, show detail, seat map)
+- [ ] Admin write APIs (role-protected)
+- [ ] Cache-aside with invalidation; cache hit/miss metrics
+- [ ] `make seed` with realistic Hyderabad venues and events
+
+## Phase 3 — Booking (the core)
+- [ ] Seat holds with Redis NX+TTL, release, expiry
+- [ ] Booking confirmation: transaction, unique constraint, idempotency key
+- [ ] Transactional outbox + relay → RabbitMQ
+- [ ] Availability endpoint (DB + active holds)
+- [ ] **Concurrency test:** 200 parallel holds on one seat → exactly 1 success
+
+## Phase 4 — Worker
+- [ ] Consumer with ack/nack, retries, dead-letter queue
+- [ ] Payment simulator (configurable latency + failure rate)
+- [ ] Confirm / fail booking, release seats on failure, generate ticket record
+- [ ] Graceful shutdown
+
+## Phase 5 — Frontend
+- [ ] Auth pages (signup, login, logout) using cookie session + CSRF
+- [ ] Event list + filters, show page with interactive seat map
+- [ ] Hold timer, checkout, booking status polling, "My bookings"
+- [ ] Admin pages (create event/show)
+
+## Phase 6 — Observability
+- [ ] OTel in `libs/common` (traces + metrics + log correlation), propagation through RabbitMQ
+- [ ] Compose `obs` profile: Alloy, Prometheus, Loki, Tempo, Grafana (provisioned datasources + dashboards)
+- [ ] Dashboards: Platform overview, Service RED, Booking funnel, Flash sale
+- [ ] Prometheus alert rules + SLO burn-rate alerts
+- [ ] Runbooks in `docs/runbooks/` for each alert
+
+## Phase 7 — Hardening & scale proof
+- [ ] Security headers + rate limits at Traefik; container hardening review
+- [ ] Local security scans: gitleaks, Trivy (images), Bandit/ruff security rules, ZAP baseline
+- [ ] k6 flash-sale scenario (1,000 virtual users, 100 seats); results + Grafana screenshots in `docs/results/`
+- [ ] Verify zero double bookings after the load test (SQL check)
+- [ ] Failure drills: kill Redis, kill worker, slow Postgres → document behaviour
+
+## Phase 8 — Kubernetes locally (kind)
+- [ ] Helm chart per service (or umbrella chart), probes, resources, PDBs, HPA
+- [ ] kind cluster + ingress + metrics-server; deploy and run the smoke test
+
+## Phase 9 — Azure (later)
+- [ ] Terraform: VNet, AKS, ACR, Postgres Flexible Server, Key Vault, monitoring
+- [ ] GitHub Actions with OIDC, scans as gates, push to ACR
+- [ ] GitOps (Flux or ArgoCD), Workload Identity + Key Vault CSI, NetworkPolicies, KEDA
+- [ ] Load test on AKS, cost notes, demo video
+
+## Phase 10 — AI layer (later)
+- [ ] llm-gateway service (Ollama locally / Azure OpenAI), token + cost metrics, Redis cache, fallback
+- [ ] pgvector embeddings + natural-language event search
+- [ ] (Bonus) incident copilot
