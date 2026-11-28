@@ -54,6 +54,7 @@ Work top to bottom. One item at a time. Tick `[x]` when the Definition of Done i
 
 ## Phase 7 — Hardening & scale proof
 - [ ] Security headers + rate limits at Traefik; container hardening review
+- [ ] Slim service images (<150 MB): e.g. distroless or a trimmed slim base, drop unused deps (hello is 308 MB today)
 - [ ] Local security scans: gitleaks, Trivy (images), Bandit/ruff security rules, ZAP baseline
 - [ ] k6 flash-sale scenario (1,000 virtual users, 100 seats); results + Grafana screenshots in `docs/results/`
 - [ ] Verify zero double bookings after the load test (SQL check)
