@@ -24,3 +24,6 @@ cp .env.example .env
 make up        # app at http://localhost:8080
 make up-obs    # + Grafana at http://localhost:3000
 ```
+
+Host ports: Traefik `8080` (dashboard `8081`), Postgres `5433`, Redis `6380`, RabbitMQ UI `15672`, all bound to
+`127.0.0.1`. Postgres and Redis use non-default ports so SeatSurge can run alongside other local projects.
