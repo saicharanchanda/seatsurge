@@ -1,0 +1,28 @@
+[project]
+name = "hello"
+version = "0.1.0"
+description = "Template service: copy this directory to start a new SeatSurge service."
+requires-python = ">=3.12"
+dependencies = [
+    "seatsurge-common",
+    "uvicorn[standard]>=0.55.0",
+]
+
+[tool.uv]
+package = false   # an application, not a library: deps are installed, the code is copied into the image
+
+[tool.uv.sources]
+seatsurge-common = { workspace = true }
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+addopts = ["--strict-markers"]
+markers = ["integration: needs the running Compose stack (make up)"]
+
+[tool.mypy]
+strict = true
+plugins = ["pydantic.mypy"]
+files = ["app", "tests"]

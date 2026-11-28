@@ -127,3 +127,49 @@ services:
       resources:
         limits: { memory: 512m }
     logging: *default-logging
+
+  # --- application services -------------------------------------------------
+  # hello is the template: copy this block (and services/hello) for auth, catalog, booking.
+  hello:
+    build:
+      context: ../..
+      dockerfile: services/hello/Dockerfile
+    image: seatsurge/hello:dev
+    profiles: [core]
+    restart: unless-stopped
+    environment:
+      SERVICE_NAME: hello
+      ENVIRONMENT: ${ENVIRONMENT:-local}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      ROOT_PATH: /api/hello
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      DB_NAME: ${POSTGRES_DB}
+      DB_USER: hello_svc
+      DB_PASSWORD: ${HELLO_DB_PASSWORD:?set HELLO_DB_PASSWORD in .env}
+      DB_POOL_SIZE: ${DB_POOL_SIZE:-5}
+      DB_MAX_OVERFLOW: ${DB_MAX_OVERFLOW:-5}
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      REDIS_DB: "0"
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    networks: [edge, backend]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    stop_grace_period: 30s   # > uvicorn's 20s drain, so Docker doesn't SIGKILL mid-drain
+    labels:
+      traefik.enable: "true"
+      traefik.http.routers.hello.entrypoints: web
+      traefik.http.routers.hello.rule: "Path(`/api/hello`) || PathPrefix(`/api/hello/`)"
+      traefik.http.routers.hello.middlewares: hello-strip
+      traefik.http.middlewares.hello-strip.stripprefix.prefixes: /api/hello
+      traefik.http.services.hello.loadbalancer.server.port: "8000"
+    deploy:
+      resources:
+        limits: { memory: 256m }
+    logging: *default-logging

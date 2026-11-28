@@ -1,13 +1,15 @@
 # uv workspace root (virtual: not a package itself).
 # One uv.lock pins every dependency for libs/ and services/.
 [tool.uv.workspace]
-members = ["libs/common"]
+members = ["libs/*", "services/*"]
 
 [dependency-groups]
 dev = [
     "httpx>=0.29.0",
+    "mypy>=2.4.1",
     "pytest>=9.2.0",
     "pytest-asyncio>=1.5.0",
+    "ruff>=0.17.6",
 ]
 
 [tool.pytest.ini_options]
