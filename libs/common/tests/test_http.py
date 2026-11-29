@@ -4,8 +4,10 @@ from collections.abc import AsyncIterator
 
 import httpx
 import pytest
+import sqlalchemy.exc
 from fastapi import FastAPI
 from pydantic import BaseModel
+from redis.exceptions import ConnectionError as RedisConnectionError
 
 from seatsurge_common.errors import ConflictError, install_error_handlers
 from seatsurge_common.logging import request_id_ctx
@@ -38,7 +40,27 @@ def build_app() -> FastAPI:
     async def boom() -> None:
         raise RuntimeError("secret internals")
 
+    @app.get("/redis-down")
+    async def redis_down() -> None:
+        raise RedisConnectionError("Error 111 connecting to redis:6379. Connection refused.")
+
+    @app.get("/postgres-down")
+    async def postgres_down() -> None:
+        raise sqlalchemy.exc.OperationalError("SELECT 1", {}, ConnectionRefusedError("refused"))
+
     return app
+
+
+@pytest.mark.parametrize("path", ["/redis-down", "/postgres-down"])
+async def test_dependency_outage_is_503_with_retry_after(client: httpx.AsyncClient, path: str) -> None:
+    response = await client.get(path)
+
+    assert response.status_code == 503
+    assert response.headers["retry-after"] == "5"
+    body = response.json()["error"]
+    assert body["code"] == "dependency_unavailable"
+    assert "redis" not in body["message"].lower()
+    assert "refused" not in body["message"].lower()
 
 
 @pytest.fixture

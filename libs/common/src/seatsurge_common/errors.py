@@ -14,10 +14,12 @@ from collections.abc import Mapping
 from http import HTTPStatus
 from typing import Any
 
+import sqlalchemy.exc
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
+from redis.exceptions import RedisError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from seatsurge_common.logging import request_id_ctx
@@ -152,6 +154,29 @@ async def _handle_validation_error(_: Request, exc: Exception) -> JSONResponse:
     return error_response(422, "validation_error", "Request validation failed", details)
 
 
+# A dependency outage (Redis or Postgres down, restarting, or the pool exhausted) is not a bug: answer
+# 503 + Retry-After so clients and load balancers back off and retry, and log one line instead of a stack
+# trace per request. Found in the failure drills (docs/results/failure-drills.md).
+DEPENDENCY_ERRORS: tuple[type[BaseException], ...] = (
+    RedisError,
+    sqlalchemy.exc.OperationalError,
+    sqlalchemy.exc.InterfaceError,
+    sqlalchemy.exc.TimeoutError,
+    ConnectionError,
+    TimeoutError,
+)
+
+
+async def _handle_dependency_error(_: Request, exc: Exception) -> JSONResponse:
+    logger.warning("dependency_unavailable", extra={"error": type(exc).__name__})
+    return error_response(
+        503,
+        "dependency_unavailable",
+        "A backing service is temporarily unavailable, try again shortly",
+        headers={"Retry-After": "5"},
+    )
+
+
 async def _handle_unexpected(_: Request, exc: Exception) -> JSONResponse:
     logger.exception("unhandled_exception", exc_info=exc)
     return error_response(500, "internal_error", "Internal server error")
@@ -163,6 +188,7 @@ def install_error_handlers(app: FastAPI) -> None:
         AppError: _handle_app_error,
         StarletteHTTPException: _handle_http_exception,
         RequestValidationError: _handle_validation_error,
+        **dict.fromkeys(DEPENDENCY_ERRORS, _handle_dependency_error),
         Exception: _handle_unexpected,
     }
     for exc_class, handler in handlers.items():
