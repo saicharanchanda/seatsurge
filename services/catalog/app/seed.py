@@ -338,12 +338,82 @@ async def apply_seed(settings: Settings, data: SeedData, reset: bool) -> str:
     )
 
 
+FLASH_PRICES = {"GOLD": 99900, "SILVER": 49900}
+FLASH_VENUE = VenueSpec(
+    key="flash",
+    name="SeatSurge Flash Arena",
+    address="Load-test hall (not a real venue)",
+    kind="auditorium",
+    sections=(Section("Front", "GOLD", "ABCDE", 10), Section("Back", "SILVER", "FGHIJ", 10)),  # 100 seats
+    prices=FLASH_PRICES,
+)
+
+
+async def create_flash_sale_show(settings: Settings) -> uuid.UUID:
+    """A fresh show with exactly 100 free seats for `make loadtest`. Reuses the venue and event; every call
+    adds a new show (starting tomorrow), so each load test starts from an empty seat map."""
+    engine = create_engine(settings)
+    try:
+        async with create_session_factory(engine)() as db:
+            venue = (
+                await db.execute(select(Venue).where(Venue.name == FLASH_VENUE.name, Venue.city == CITY))
+            ).scalar_one_or_none()
+            if venue is None:
+                venue = Venue(name=FLASH_VENUE.name, city=CITY, address=FLASH_VENUE.address)
+                db.add(venue)
+                await db.flush()
+                await db.execute(
+                    insert(Seat),
+                    [
+                        {
+                            "venue_id": venue.id,
+                            "section": s.name,
+                            "row": r,
+                            "number": n,
+                            "category": s.category,
+                        }
+                        for s in FLASH_VENUE.sections
+                        for r in s.rows
+                        for n in range(1, s.seats_per_row + 1)
+                    ],
+                )
+            title = "Flash Sale: Midnight Premiere"
+            event = (await db.execute(select(Event).where(Event.title == title))).scalar_one_or_none()
+            if event is None:
+                event = Event(
+                    title=title,
+                    category="movie",
+                    language="Telugu",
+                    duration_min=150,
+                    description="100 seats, 1,000 fans, 10 seconds. Created by `make loadtest`.",
+                )
+                db.add(event)
+                await db.flush()
+            show = Show(
+                event_id=event.id,
+                venue_id=venue.id,
+                starts_at=datetime.now(UTC) + timedelta(days=1),
+                price_by_category=FLASH_PRICES,
+            )
+            db.add(show)
+            await db.commit()
+            return show.id
+    finally:
+        await engine.dispose()
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m app.seed", description="Load Hyderabad demo data.")
     parser.add_argument("--reset", action="store_true", help="delete all catalog data first")
+    parser.add_argument(
+        "--flash-sale", action="store_true", help="create a fresh 100-seat show; print its id on stdout"
+    )
     args = parser.parse_args(argv)
     settings = Settings()
     configure_logging(f"{settings.service_name}-seed", settings.environment, "WARNING")
+    if args.flash_sale:
+        print(asyncio.run(create_flash_sale_show(settings)))
+        return 0
     tz = ZoneInfo(settings.timezone)
     now = datetime.now(UTC)
     data = build_seed(now.astimezone(tz).date(), tz)

@@ -1,0 +1,2 @@
+# Load-test sessions (live session ids): never commit
+k6/.sessions.json

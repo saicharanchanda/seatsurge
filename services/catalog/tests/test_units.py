@@ -119,3 +119,10 @@ async def test_redis_down_degrades_to_misses_not_errors(op: str) -> None:
     else:
         await cache.invalidate_event_lists()
         await cache.invalidate_shows([uuid.uuid4()])
+
+
+def test_flash_sale_venue_has_exactly_100_seats_and_prices_for_each_category() -> None:
+    from app.seed import FLASH_PRICES, FLASH_VENUE  # noqa: PLC0415
+
+    assert FLASH_VENUE.seat_count == 100
+    assert {s.category for s in FLASH_VENUE.sections} == set(FLASH_PRICES)
