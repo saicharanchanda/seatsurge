@@ -26,9 +26,9 @@ def client() -> Iterator[httpx.Client]:
 
 def test_health_through_proxy(client: httpx.Client) -> None:
     assert client.get("/healthz").status_code == 200
-    ready = client.get("/readyz")
-    assert ready.status_code == 200, ready.text
-    assert ready.json()["checks"] == {"postgres": "ok", "redis": "ok"}
+    # Readiness, metrics and API docs are internal: not routed by Traefik (Phase 7 hardening).
+    for path in ("/readyz", "/metrics", "/docs", "/openapi.json"):
+        assert client.get(path).status_code == 404, path
 
 
 def test_full_flow_through_proxy(client: httpx.Client) -> None:

@@ -6,13 +6,19 @@ same for every service (``DB_USER``, ``REDIS_DB``, ...); Compose maps each servi
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Literal, TypedDict
 
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import URL
 
 LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
+
+
+class ApiDocs(TypedDict):
+    docs_url: str | None
+    redoc_url: str | None
+    openapi_url: str | None
 
 
 class ServiceSettings(BaseSettings):
@@ -63,6 +69,16 @@ class ServiceSettings(BaseSettings):
     otel_enabled: bool = False
     otel_exporter_otlp_endpoint: str = "http://alloy:4318"
     otel_sample_ratio: float = Field(default=1.0, ge=0, le=1)
+
+    def api_docs(self) -> ApiDocs:
+        """FastAPI's /docs, /redoc and /openapi.json: only in local development.
+
+        They describe every route and parameter: handy locally, free reconnaissance anywhere else.
+        Traefik doesn't route them publicly either.
+        """
+        if self.environment == "local":
+            return ApiDocs(docs_url="/docs", redoc_url="/redoc", openapi_url="/openapi.json")
+        return ApiDocs(docs_url=None, redoc_url=None, openapi_url=None)
 
     @property
     def database_url(self) -> URL:

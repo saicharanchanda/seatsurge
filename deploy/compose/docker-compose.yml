@@ -28,9 +28,17 @@ x-rabbit-env: &rabbit-env
   RABBITMQ_USER: ${RABBITMQ_DEFAULT_USER}
   RABBITMQ_PASSWORD: ${RABBITMQ_DEFAULT_PASS}
 
+# Services behind Traefik trust X-Forwarded-For only from Traefik's fixed address (uvicorn reads this),
+# so a client can't spoof its IP to dodge per-IP rate limits. Merge with `<<: *proxy-env`.
+x-proxy-env: &proxy-env
+  FORWARDED_ALLOW_IPS: 10.250.0.10
+
 networks:
   edge:       # Traefik <-> services
     name: seatsurge_edge
+    ipam:
+      config:
+        - subnet: 10.250.0.0/24   # fixed, so Traefik's address (10.250.0.10) is known to the services
   backend:    # services <-> data stores; Traefik is not on it
     name: seatsurge_backend
 
@@ -56,7 +64,9 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock:ro
       - ./traefik/traefik.yml:/etc/traefik/traefik.yml:ro
       - ./traefik/dynamic.yml:/etc/traefik/dynamic.yml:ro
-    networks: [edge]
+    networks:
+      edge:
+        ipv4_address: 10.250.0.10
     read_only: true
     security_opt: ["no-new-privileges:true"]
     healthcheck:
@@ -67,7 +77,7 @@ services:
       start_period: 5s
     deploy:
       resources:
-        limits: { memory: 128m }
+        limits: { memory: 256m }   # headroom for load tests (thousands of open connections)
     logging: *default-logging
 
   postgres:
@@ -164,7 +174,7 @@ services:
     profiles: [core]
     restart: unless-stopped
     environment:
-      <<: *otel-env
+      <<: [*otel-env, *proxy-env]
       SERVICE_NAME: hello
       ENVIRONMENT: ${ENVIRONMENT:-local}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
@@ -192,7 +202,8 @@ services:
     labels:
       traefik.enable: "true"
       traefik.http.routers.hello.entrypoints: web
-      traefik.http.routers.hello.rule: "(Path(`/api/hello`) || PathPrefix(`/api/hello/`)) && !Path(`/api/hello/metrics`)"
+      # Internal endpoints (/metrics, /readyz, API docs) are for the cluster, not the internet.
+      traefik.http.routers.hello.rule: "(Path(`/api/hello`) || PathPrefix(`/api/hello/`)) && !PathRegexp(`^/api/hello/(metrics|readyz|docs|redoc|openapi[.]json)$$`)"
       traefik.http.routers.hello.middlewares: hello-strip
       traefik.http.middlewares.hello-strip.stripprefix.prefixes: /api/hello
       traefik.http.services.hello.loadbalancer.server.port: "8000"
@@ -209,7 +220,7 @@ services:
     profiles: [core]
     restart: unless-stopped
     environment:
-      <<: [*session-env, *otel-env]
+      <<: [*session-env, *otel-env, *proxy-env]
       SERVICE_NAME: auth
       ENVIRONMENT: ${ENVIRONMENT:-local}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
@@ -243,8 +254,8 @@ services:
     labels:
       traefik.enable: "true"
       traefik.http.routers.auth.entrypoints: web
-      traefik.http.routers.auth.rule: "(Path(`/api/auth`) || PathPrefix(`/api/auth/`)) && !Path(`/api/auth/metrics`)"
-      traefik.http.routers.auth.middlewares: auth-strip
+      traefik.http.routers.auth.rule: "(Path(`/api/auth`) || PathPrefix(`/api/auth/`)) && !PathRegexp(`^/api/auth/(metrics|readyz|docs|redoc|openapi[.]json)$$`)"
+      traefik.http.routers.auth.middlewares: auth-strip,ratelimit-auth@file
       traefik.http.middlewares.auth-strip.stripprefix.prefixes: /api/auth
       traefik.http.services.auth.loadbalancer.server.port: "8000"
     deploy:
@@ -261,7 +272,7 @@ services:
     profiles: [core]
     restart: unless-stopped
     environment:
-      <<: [*session-env, *otel-env]
+      <<: [*session-env, *otel-env, *proxy-env]
       SERVICE_NAME: catalog
       ENVIRONMENT: ${ENVIRONMENT:-local}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
@@ -293,7 +304,7 @@ services:
       traefik.enable: "true"
       traefik.http.routers.catalog.entrypoints: web
       # /metrics is for the internal scraper (Phase 6), not the internet.
-      traefik.http.routers.catalog.rule: "(Path(`/api/catalog`) || PathPrefix(`/api/catalog/`)) && !Path(`/api/catalog/metrics`)"
+      traefik.http.routers.catalog.rule: "(Path(`/api/catalog`) || PathPrefix(`/api/catalog/`)) && !PathRegexp(`^/api/catalog/(metrics|readyz|docs|redoc|openapi[.]json)$$`)"
       traefik.http.routers.catalog.middlewares: catalog-strip
       traefik.http.middlewares.catalog-strip.stripprefix.prefixes: /api/catalog
       traefik.http.services.catalog.loadbalancer.server.port: "8000"
@@ -310,7 +321,7 @@ services:
     profiles: [core]
     restart: unless-stopped
     environment: &booking-env
-      <<: [*session-env, *rabbit-env, *otel-env]
+      <<: [*session-env, *rabbit-env, *otel-env, *proxy-env]
       SERVICE_NAME: booking
       ENVIRONMENT: ${ENVIRONMENT:-local}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
@@ -344,8 +355,15 @@ services:
     labels:
       traefik.enable: "true"
       traefik.http.routers.booking.entrypoints: web
-      traefik.http.routers.booking.rule: "(Path(`/api/booking`) || PathPrefix(`/api/booking/`)) && !Path(`/api/booking/metrics`)"
+      traefik.http.routers.booking.rule: "(Path(`/api/booking`) || PathPrefix(`/api/booking/`)) && !PathRegexp(`^/api/booking/(metrics|readyz|docs|redoc|openapi[.]json)$$`)"
+      traefik.http.routers.booking.service: booking
       traefik.http.routers.booking.middlewares: booking-strip
+      # Holds get a per-session rate limit (deploy/compose/traefik/dynamic.yml); same backend service.
+      traefik.http.routers.booking-holds.entrypoints: web
+      traefik.http.routers.booking-holds.rule: "PathPrefix(`/api/booking/holds`)"
+      traefik.http.routers.booking-holds.service: booking
+      traefik.http.routers.booking-holds.priority: "1000"   # default priority = rule length; must beat the booking rule
+      traefik.http.routers.booking-holds.middlewares: booking-strip,ratelimit-holds@file
       traefik.http.middlewares.booking-strip.stripprefix.prefixes: /api/booking
       traefik.http.services.booking.loadbalancer.server.port: "8000"
     deploy:
@@ -571,5 +589,5 @@ services:
       prometheus: { condition: service_healthy }
     deploy:
       resources:
-        limits: { memory: 256m }
+        limits: { memory: 384m }
     logging: *default-logging

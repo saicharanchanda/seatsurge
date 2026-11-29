@@ -37,3 +37,10 @@ def test_database_url_escapes_and_hides_password() -> None:
 def test_rejects_invalid_redis_db() -> None:
     with pytest.raises(ValidationError):
         ServiceSettings(service_name="s", db_user="u", db_password="p", redis_db=16)
+
+
+def test_api_docs_only_in_local() -> None:
+    local = ServiceSettings(service_name="x", db_user="u", db_password="p", environment="local")
+    prod = ServiceSettings(service_name="x", db_user="u", db_password="p", environment="prod")
+    assert local.api_docs()["docs_url"] == "/docs"
+    assert prod.api_docs() == {"docs_url": None, "redoc_url": None, "openapi_url": None}

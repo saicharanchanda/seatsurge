@@ -30,11 +30,11 @@ def test_liveness_through_proxy(client: httpx.Client) -> None:
     assert response.status_code == 200
 
 
-def test_readiness_reaches_real_postgres_and_redis(client: httpx.Client) -> None:
-    response = client.get("/readyz")
-
-    assert response.status_code == 200, response.text
-    assert response.json() == {"status": "ready", "checks": {"postgres": "ok", "redis": "ok"}}
+def test_internal_endpoints_are_not_routed_publicly(client: httpx.Client) -> None:
+    # /readyz, /metrics and the API docs are for the cluster (probes, scrapers, developers), not the
+    # internet: Traefik doesn't route them (Phase 7 hardening). Readiness is tested in-process.
+    for path in ("/readyz", "/metrics", "/docs", "/redoc", "/openapi.json"):
+        assert client.get(path).status_code == 404, path
 
 
 def test_request_id_round_trips_through_proxy(client: httpx.Client) -> None:
@@ -48,8 +48,4 @@ def test_proxy_adds_security_headers(client: httpx.Client) -> None:
     assert headers["x-content-type-options"] == "nosniff"
     assert headers["x-frame-options"] == "DENY"
     assert "frame-ancestors 'none'" in headers["content-security-policy"]
-
-
-def test_openapi_uses_proxy_prefix(client: httpx.Client) -> None:
-    spec = client.get("/openapi.json").json()
-    assert spec["servers"] == [{"url": "/api/hello"}]
+    assert "script-src 'self'" in headers["content-security-policy"]

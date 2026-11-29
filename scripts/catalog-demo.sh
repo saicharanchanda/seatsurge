@@ -36,7 +36,7 @@ read_show() {
 }
 
 bold "0. Catalog ready and seeded?"
-curl -sf "$BASE/catalog/readyz" >/dev/null || fail "catalog not ready: run make up"
+curl -sf "$BASE/catalog/healthz" >/dev/null || fail "catalog not ready: run make up"
 TOTAL=$(curl -s "$BASE/catalog/events?city=Hyderabad&size=1" | json "d['total']")
 [ "$TOTAL" -gt 0 ] || fail "no events in Hyderabad: run make seed"
 ok "$TOTAL upcoming events in Hyderabad"

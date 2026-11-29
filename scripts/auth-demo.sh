@@ -39,9 +39,9 @@ expect() {
   printf '  \033[32m✓ %s\033[0m\n' "$2"
 }
 
-bold "0. Auth service ready?  GET /readyz"
-request GET /readyz
-expect 200 "postgres and redis reachable"
+bold "0. Auth service up?  GET /healthz  (/readyz is internal: not routed by Traefik)"
+request GET /healthz
+expect 200 "process is up (liveness)"
 
 bold "1. Sign up  POST /signup  ($EMAIL)"
 request POST /signup -H 'Content-Type: application/json' \

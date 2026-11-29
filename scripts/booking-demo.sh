@@ -48,7 +48,7 @@ call() {
 
 bold "0. Stack ready and seeded?"
 for svc in auth catalog booking; do
-  curl -sf "$BASE/$svc/readyz" >/dev/null || fail "$svc not ready: run make up"
+  curl -sf "$BASE/$svc/healthz" >/dev/null || fail "$svc not ready: run make up"
 done
 EVENT_ID=$(curl -s "$BASE/catalog/events?city=Hyderabad&category=movie&size=1" | json "d['items'][0]['id'] if d['items'] else ''")
 [ -n "$EVENT_ID" ] || fail "no events: run make seed"

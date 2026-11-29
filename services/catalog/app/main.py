@@ -59,6 +59,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         version="0.1.0",
         root_path=settings.root_path,
         lifespan=lifespan,
+        **settings.api_docs(),
         responses={"4XX": {"model": ErrorResponse}, "5XX": {"model": ErrorResponse}},
     )
     install_error_handlers(app)
