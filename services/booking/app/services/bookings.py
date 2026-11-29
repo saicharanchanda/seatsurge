@@ -41,6 +41,16 @@ def _ensure_on_sale(show: ShowInfo) -> None:
         raise AppError("This show is not on sale", code="show_not_on_sale", status_code=409)
 
 
+async def release_connection(db: AsyncSession) -> None:
+    """End the current read-only transaction so its pooled connection goes back to the pool now.
+
+    The request-scoped session would otherwise keep the connection (idle in transaction) until the
+    response is sent, including while we wait on Redis or the catalog. In the first flash-sale run that
+    exhausted the pool (10 + 5) at ~140 req/s and turned waits into 500s.
+    """
+    await db.rollback()
+
+
 async def booked_seat_ids(
     db: AsyncSession, show_id: uuid.UUID, among: list[uuid.UUID] | None = None
 ) -> list[uuid.UUID]:
@@ -96,6 +106,7 @@ async def availability(
     if cached is not None:
         return cached, True
     booked = await booked_seat_ids(db, show_id)
+    await release_connection(db)
     booked_set = set(booked)
     held = [s for s in await holds.held_seats(show_id) if s not in booked_set]
     payload = Availability(show_id=show_id, booked=sorted(booked), held=sorted(held)).model_dump_json()
@@ -156,6 +167,7 @@ async def create_hold(
     # Locks first, then the DB check: a seat confirmed by someone else has its lock released only
     # after the commit, so once we hold the lock its sale (if any) is visible here.
     sold = await booked_seat_ids(db, body.show_id, body.seat_ids)
+    await release_connection(db)
     if sold:
         await stores.holds.release(result.hold)
         metrics.HOLD_REQUESTS.labels("already_booked").inc()
@@ -243,6 +255,9 @@ async def confirm(
     existing = await _by_idempotency_key(db, user_id, idempotency_key)
     if existing is not None:
         return _replay(existing, body_hash), False
+    # Nothing to replay: give the connection back before the Redis checks and the catalog call (both can
+    # be slow under load); the write below takes a fresh one only for the transaction itself.
+    await release_connection(db)
 
     hold = await stores.holds.get(body.hold_id)
     if hold is None or hold.user_id != user_id or not await stores.holds.owns_all_seats(hold):

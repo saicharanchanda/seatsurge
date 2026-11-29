@@ -77,7 +77,7 @@ services:
       start_period: 5s
     deploy:
       resources:
-        limits: { memory: 256m }   # headroom for load tests (thousands of open connections)
+        limits: { memory: 384m }   # headroom for load tests (thousands of open connections)
     logging: *default-logging
 
   postgres:
