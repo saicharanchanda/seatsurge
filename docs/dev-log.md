@@ -159,3 +159,12 @@ package's pytest suite (unit + integration against the running stack) passed.
 | 12:25 | kind config + `scripts/kind-up.sh` (explicit `--context kind-seatsurge` on every call, because this machine's current context is an EKS cluster) | `f65a0c3` | `bash -n`; **not run: BLOCKED, `kind` not installed** |
 | 12:30 | docs/kubernetes.md, roadmap | `85eefc0` | review |
 | 12:35 | Final check | this commit | make lint test (212), obs-check, stack healthy |
+
+## Phase 9 — Azure build stage (in progress, 2026-11-29)
+
+| Time (IST) | Step | Commit | Verified by |
+|---|---|---|---|
+| 12:50 | ADR-0008 (Azure dev environment) and ADR-0009 (Azure DevOps pipelines, federated least-privilege identity, two Terraform roots: `envs/dev` pipeline-managed, `envs/dev-admin` laptop-only) | `2dcb38e` | review |
+| 13:00 | Pinned versions (registry/Docker Hub, 2026-11-29): Terraform 1.17.2, azurerm 5.15.0, azuread 3.10.0, azuredevops 1.16.0, random 3.9.1, time 0.14.2, tflint v0.66.0 + azurerm ruleset v0.33.0, Checkov 3.4.11. Checked against the azurerm 5.15 provider schema: Key Vault `rbac_authorization_enabled`; Postgres `administrator_password_wo` and Key Vault secret `value_wo` (write-only, so secrets stay out of state); `ephemeral "azurerm_key_vault_secret"` exists (Postgres can read the admin password back from Key Vault); Flux kustomizations support `post_build.substitute`; AKS `workload_autoscaler_profile.keda_enabled`, `key_vault_secrets_provider`, `network_data_plane`; provider needs `subscription_id`, `resource_provider_registrations` | — | `terraform providers schema -json` |
+
+**Next (not started):** Terraform (bootstrap, modules network/acr/keyvault/postgres/aks/identity/flux/budget/azdo, roots, `terraform test` with mock providers, `make tf-check`) → Helm chart Azure mode (Workload Identity, SecretProviderClass, Redis ACL users, NetworkPolicies, KEDA, Traefik IngressRoutes, DB bootstrap Job with `worker_svc`) → `deploy/gitops/` (Flux) → `.azure-pipelines/` + offline checks → `make azure-stop/start/destroy` → docs (azure.md, gitops.md, deploy-day.md), roadmap, README, summary at the top of this log.
