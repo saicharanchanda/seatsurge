@@ -1,6 +1,7 @@
 """Operator CLI for the auth service, run inside its container:
 
     python -m app.cli create-admin --email admin@example.com
+    python -m app.cli loadtest-sessions --count 1000 > sessions.json   (local/test only)
 
 Creates the account with role=admin, or promotes an existing account. The password is prompted for
 (hidden, entered twice) and never accepted as an argument, so it can't end up in shell history,
@@ -13,7 +14,9 @@ from __future__ import annotations
 import argparse
 import asyncio
 import getpass
+import json
 import logging
+import secrets
 import sys
 from collections.abc import Callable
 
@@ -23,9 +26,11 @@ from sqlalchemy import select, update
 from app.models import User
 from app.schemas.auth import Email, SignupRequest
 from app.services.passwords import Passwords
+from app.services.sessions import SessionWriter
 from app.settings import Settings
 from seatsurge_common.db import create_engine, create_session_factory
 from seatsurge_common.logging import configure_logging
+from seatsurge_common.redis import create_redis
 
 logger = logging.getLogger("app.cli")
 
@@ -83,15 +88,69 @@ async def create_or_promote(settings: Settings, email: str, read: PasswordReader
         await engine.dispose()
 
 
+async def create_loadtest_sessions(
+    settings: Settings, count: int, prefix: str = "loadtest"
+) -> list[dict[str, str]]:
+    """Users `<prefix>-00000@example.com`… with one live session each, for the k6 flash sale.
+
+    A load test from one machine can't sign up and log in 1,000 users through the API: the per-IP limits
+    (and Argon2) are there precisely to stop that. This creates them directly, as auth's own code (auth
+    stays the only session writer, ADR-0003), only in local/test environments. Every user gets the same
+    random password hash; the password is never printed or stored anywhere else, so nobody can log in as
+    these users through the API. Re-running reuses the users and adds fresh sessions.
+    """
+    allowed = {e.strip() for e in settings.loadtest_environments.split(",") if e.strip()}
+    if settings.environment not in allowed:
+        raise SystemExit(f"Refusing: ENVIRONMENT={settings.environment!r} is not one of {sorted(allowed)}.")
+    emails = [f"{prefix}-{i:05d}@example.com" for i in range(count)]
+    engine = create_engine(settings)
+    redis = create_redis(settings, db=settings.session_redis_db)
+    try:
+        async with create_session_factory(engine)() as db:
+            existing = set((await db.scalars(select(User.email).where(User.email.in_(emails)))).all())
+            missing = [e for e in emails if e not in existing]
+            if missing:
+                passwords = Passwords(
+                    settings.argon2_time_cost, settings.argon2_memory_kib, settings.argon2_parallelism
+                )
+                password_hash = await passwords.hash(secrets.token_urlsafe(32))
+                db.add_all(User(email=e, password_hash=password_hash, role="user") for e in missing)
+                await db.commit()
+            ids = (await db.execute(select(User.email, User.id).where(User.email.in_(emails)))).all()
+        user_ids = dict(ids)
+        writer = SessionWriter(redis, settings.session_idle_ttl_s, settings.session_absolute_ttl_s)
+        sessions = []
+        for email in emails:
+            sid, session = await writer.create(user_ids[email], "user")
+            sessions.append({"sid": sid, "csrf": session.csrf})
+        logger.info("loadtest_sessions_created", extra={"count": count, "new_users": len(missing)})
+        return sessions
+    finally:
+        await redis.aclose()
+        await engine.dispose()
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m app.cli", description=__doc__.split("\n\n")[0])
     sub = parser.add_subparsers(dest="command", required=True)
     admin = sub.add_parser("create-admin", help="create an admin, or promote an existing account")
     admin.add_argument("--email", required=True)
+    load = sub.add_parser(
+        "loadtest-sessions",
+        help="local/test only: N users with one session each; prints JSON [{sid, csrf}] on stdout",
+    )
+    load.add_argument("--count", type=int, default=1000)
+    load.add_argument("--prefix", default="loadtest")
     args = parser.parse_args(argv)
 
     settings = Settings()
     configure_logging(f"{settings.service_name}-cli", settings.environment, "WARNING")
+    if args.command == "loadtest-sessions":
+        if not 1 <= args.count <= 10_000:
+            parser.error("--count must be between 1 and 10000")
+        sessions = asyncio.run(create_loadtest_sessions(settings, args.count, args.prefix))
+        print(json.dumps(sessions))
+        return 0
     try:
         email = TypeAdapter(Email).validate_python(args.email)
     except ValidationError:
