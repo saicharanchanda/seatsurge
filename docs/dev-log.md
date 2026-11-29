@@ -4,7 +4,7 @@
 
 Phases 3–7 are done, and Phase 8 is done except the cluster deploy (blocked: `kind` isn't installed).
 `main` is green: `make lint test` (ruff, mypy strict, eslint, prettier, tsc; 197 pytest + 15 vitest), `make e2e`,
-`make obs-check`, `make helm-check`, `make scan` (no blocking findings). 40 commits, all pushed. Every
+`make obs-check`, `make helm-check`, `make scan` (no blocking findings). 43 commits, all pushed. Every
 commit is yours alone: no attribution lines.
 
 ### 1. Phases
