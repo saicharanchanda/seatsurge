@@ -119,7 +119,10 @@ Every service has the same shape:
 
 ```
 make up            # core stack: traefik, postgres, redis, rabbitmq, all services; then migrate
-make up-obs        # core + observability (alloy, prometheus, grafana, loki, tempo)
+make up-obs        # core + observability (alloy, prometheus, grafana, loki, tempo), tracing on
+make obs-down      # stop the observability stack, tracing off
+make obs-check     # promtool: validate alert rules and run their unit tests
+make dashboards    # regenerate Grafana dashboard JSON (scripts/gen_dashboards.py)
 make down          # stop everything (keeps volumes)
 make nuke          # stop + delete volumes (destroys data; needs CONFIRM=yes)
 make migrate       # run Alembic migrations for all services

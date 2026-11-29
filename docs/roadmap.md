@@ -57,11 +57,12 @@ Work top to bottom. One item at a time. Tick `[x]` when the Definition of Done i
 - [x] eslint + prettier + tsc in `make lint`, vitest in `make test`; Playwright happy path as `make e2e` (official image)
 
 ## Phase 6 — Observability
-- [ ] OTel in `libs/common` (traces + metrics + log correlation), propagation through RabbitMQ
-- [ ] Compose `obs` profile: Alloy, Prometheus, Loki, Tempo, Grafana (provisioned datasources + dashboards)
-- [ ] Dashboards: Platform overview, Service RED, Booking funnel, Flash sale
-- [ ] Prometheus alert rules + SLO burn-rate alerts
-- [ ] Runbooks in `docs/runbooks/` for each alert
+- [x] ADR-0007: observability stack, metrics path, trace propagation, log labels
+- [x] OTel in `libs/common` (traces; RED histogram per route template; trace_id/span_id in logs), auto-instrumented FastAPI, SQLAlchemy, Redis, httpx, aio-pika; one booking = one trace across booking → relay → worker via the outbox `traceparent`
+- [x] Compose `obs` profile (`make up-obs`): Alloy, Prometheus, Loki, Tempo, Grafana (provisioned datasources with log ↔ trace links + dashboards)
+- [x] Dashboards as code (`scripts/gen_dashboards.py`): Platform overview, Service RED, Booking funnel, Flash sale live, Queue & worker; `scripts/check_dashboards.py` runs every query
+- [x] Prometheus alert rules + SLO burn-rate alerts, unit-tested with promtool (`make obs-check`)
+- [x] Runbooks in `docs/runbooks/` for each alert; `docs/observability.md` (dashboards, request_id → trace)
 
 ## Phase 7 — Hardening & scale proof
 - [ ] Security headers + rate limits at Traefik; container hardening review

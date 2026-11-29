@@ -113,7 +113,10 @@ booking.tickets(booking_id pk, code unique, qr_payload, issued_at)              
 
 ## 6. Observability model
 
-- **Traces:** one booking produces a single trace spanning booking → Postgres → Redis → RabbitMQ → worker.
+Details, dashboards and the request_id → trace walkthrough: [observability.md](observability.md), ADR-0007.
+
+- **Traces:** one booking produces a single trace spanning booking → Postgres → Redis → catalog → relay →
+  RabbitMQ → worker (the confirm request's `traceparent` travels in the outbox row and the message headers).
 - **Metrics:** RED per route, Postgres pool usage, Redis latency, queue depth, business counters.
 - **Logs:** JSON to stdout, collected by Alloy into Loki, correlated to traces through `trace_id`.
 - **Dashboards:** Platform overview, per-service RED, Booking funnel, Flash-sale live view.
