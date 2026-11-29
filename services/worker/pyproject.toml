@@ -5,7 +5,9 @@ description = "Consumes booking events: payment simulation, confirm/fail, ticket
 requires-python = ">=3.12"
 dependencies = [
     "seatsurge-common",
-    "uvicorn[standard]>=0.55.0",
+    "httptools>=0.9.0",
+    "uvicorn>=0.55.0",
+    "uvloop>=0.22.1; sys_platform != 'win32' and platform_python_implementation == 'CPython'",  # as uvicorn[standard]
 ]
 
 [tool.uv]

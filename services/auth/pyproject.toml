@@ -8,7 +8,9 @@ dependencies = [
     "argon2-cffi>=25.1.0",
     "email-validator>=2.4.0",
     "seatsurge-common",
-    "uvicorn[standard]>=0.55.0",
+    "httptools>=0.9.0",
+    "uvicorn>=0.55.0",
+    "uvloop>=0.22.1; sys_platform != 'win32' and platform_python_implementation == 'CPython'",  # as uvicorn[standard]
 ]
 
 [tool.uv]
