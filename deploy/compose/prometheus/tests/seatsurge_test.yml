@@ -1,0 +1,68 @@
+# Unit tests for the alert rules: `make obs-check` runs `promtool test rules` on this file.
+rule_files:
+  - ../rules/seatsurge.yml
+evaluation_interval: 15s
+
+tests:
+  - name: fast burn pages when 10 % of confirmations fail, not at 1 %
+    interval: 15s
+    input_series:
+      # 100 confirmations per 15 s; 10 of them fail (10 % > 7.2 % threshold).
+      - series: 'http_server_request_duration_seconds_count{job="booking",method="POST",route="/bookings",status="201"}'
+        values: "0+90x400"
+      - series: 'http_server_request_duration_seconds_count{job="booking",method="POST",route="/bookings",status="500"}'
+        values: "0+10x400"
+    alert_rule_test:
+      - eval_time: 70m
+        alertname: BookingAvailabilityFastBurn
+        exp_alerts:
+          - exp_labels: { severity: page, slo: booking-availability }
+            exp_annotations:
+              summary: "Booking confirmations are failing fast enough to burn the monthly error budget in ~2 days"
+              description: "10% of POST /bookings returned 5xx over the last 5 minutes (SLO 99.5 %)."
+              runbook_url: docs/runbooks/booking-availability-burn.md
+
+  - name: no burn alert at 1 % errors
+    interval: 15s
+    input_series:
+      - series: 'http_server_request_duration_seconds_count{job="booking",method="POST",route="/bookings",status="201"}'
+        values: "0+99x400"
+      - series: 'http_server_request_duration_seconds_count{job="booking",method="POST",route="/bookings",status="500"}'
+        values: "0+1x400"
+    alert_rule_test:
+      - eval_time: 70m
+        alertname: BookingAvailabilityFastBurn
+        exp_alerts: []
+
+  - name: dead-letter queue alert fires after a minute
+    interval: 15s
+    input_series:
+      - series: 'rabbitmq_detailed_queue_messages{queue="worker.booking-created.dlq",vhost="/"}'
+        values: "0 0 2 2 2 2 2 2 2"
+    alert_rule_test:
+      - eval_time: 30s
+        alertname: DeadLetterQueueNotEmpty
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: DeadLetterQueueNotEmpty
+        exp_alerts:
+          - exp_labels: { severity: ticket }
+            exp_annotations:
+              summary: "Messages are waiting in the worker dead-letter queue"
+              description: "2 booking.created message(s) gave up after retries or were malformed."
+              runbook_url: docs/runbooks/dead-letter-queue.md
+
+  - name: service down
+    interval: 15s
+    input_series:
+      - series: 'up{job="worker",instance="10.0.0.5:8000"}'
+        values: "1 1 0 0 0 0 0 0"
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: ServiceDown
+        exp_alerts:
+          - exp_labels: { severity: page, job: worker, instance: "10.0.0.5:8000" }
+            exp_annotations:
+              summary: "worker (10.0.0.5:8000) is not answering scrapes"
+              description: "Prometheus can't scrape 10.0.0.5:8000 for 1 minute."
+              runbook_url: docs/runbooks/service-down.md

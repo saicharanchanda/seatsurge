@@ -1,0 +1,148 @@
+// Grafana Alloy: the one collector. Traces in over OTLP to Tempo; metrics scraped and remote-written to
+// Prometheus; container logs (JSON) to Loki, with trace_id as structured metadata.
+
+logging {
+  level  = "warn"
+  format = "json"
+}
+
+// ---- traces --------------------------------------------------------------------------------
+otelcol.receiver.otlp "default" {
+  http {
+    endpoint = "0.0.0.0:4318"
+  }
+  grpc {
+    endpoint = "0.0.0.0:4317"
+  }
+  output {
+    traces = [otelcol.processor.batch.default.input]
+  }
+}
+
+otelcol.processor.batch "default" {
+  output {
+    traces = [otelcol.exporter.otlp.tempo.input]
+  }
+}
+
+otelcol.exporter.otlp "tempo" {
+  client {
+    endpoint = "tempo:4317"
+    tls {
+      insecure = true
+    }
+  }
+}
+
+// ---- metrics -------------------------------------------------------------------------------
+// Docker's DNS returns one A record per replica, so `--scale booking=3` is scraped as 3 instances.
+discovery.dns "services" {
+  names = ["auth", "catalog", "booking", "booking-relay", "worker", "hello"]
+  type  = "A"
+  port  = 8000
+}
+
+discovery.relabel "services" {
+  targets = discovery.dns.services.targets
+
+  rule {
+    source_labels = ["__meta_dns_name"]
+    target_label  = "job"
+  }
+}
+
+prometheus.scrape "services" {
+  targets         = discovery.relabel.services.output
+  scrape_interval = "5s"
+  scrape_timeout  = "4s"
+  forward_to      = [prometheus.remote_write.default.receiver]
+}
+
+prometheus.scrape "traefik" {
+  targets         = [{"__address__" = "traefik:8081", "job" = "traefik"}]
+  scrape_interval = "5s"
+  scrape_timeout  = "4s"
+  forward_to      = [prometheus.remote_write.default.receiver]
+}
+
+// RabbitMQ node metrics, and per-queue depth (the DLQ alert needs it) from the detailed endpoint.
+prometheus.scrape "rabbitmq" {
+  targets         = [{"__address__" = "rabbitmq:15692", "job" = "rabbitmq"}]
+  scrape_interval = "15s"
+  forward_to      = [prometheus.remote_write.default.receiver]
+}
+
+prometheus.scrape "rabbitmq_queues" {
+  targets         = [{"__address__" = "rabbitmq:15692", "job" = "rabbitmq-queues"}]
+  metrics_path    = "/metrics/detailed"
+  params          = {"family" = ["queue_coarse_metrics"], "vhost" = ["/"]}
+  scrape_interval = "5s"
+  scrape_timeout  = "4s"
+  forward_to      = [prometheus.remote_write.default.receiver]
+}
+
+prometheus.remote_write "default" {
+  endpoint {
+    url = "http://prometheus:9090/api/v1/write"
+  }
+}
+
+// ---- logs ----------------------------------------------------------------------------------
+discovery.docker "containers" {
+  host = "unix:///var/run/docker.sock"
+  filter {
+    name   = "label"
+    values = ["com.docker.compose.project=seatsurge"]
+  }
+}
+
+discovery.relabel "containers" {
+  targets = discovery.docker.containers.targets
+
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
+    target_label  = "service"
+  }
+  rule {
+    source_labels = ["__meta_docker_container_name"]
+    regex         = "/(.*)"
+    target_label  = "container"
+  }
+}
+
+loki.source.docker "containers" {
+  host          = "unix:///var/run/docker.sock"
+  targets       = discovery.relabel.containers.output
+  relabel_rules = discovery.relabel.containers.rules
+  forward_to    = [loki.process.json.receiver]
+}
+
+// Service logs are one JSON object per line: `level` becomes a label (few values); trace_id and
+// request_id become structured metadata (high cardinality: never labels).
+loki.process "json" {
+  stage.json {
+    expressions = {
+      level      = "level",
+      trace_id   = "trace_id",
+      request_id = "request_id",
+    }
+  }
+  stage.labels {
+    values = {
+      level = "",
+    }
+  }
+  stage.structured_metadata {
+    values = {
+      trace_id   = "",
+      request_id = "",
+    }
+  }
+  forward_to = [loki.write.default.receiver]
+}
+
+loki.write "default" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}

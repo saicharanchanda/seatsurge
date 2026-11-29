@@ -1,0 +1,120 @@
+# SeatSurge SLOs and alerts. Each alert links its runbook in docs/runbooks/.
+# SLOs (docs/architecture.md §6): POST /bookings availability ≥ 99.5 %; p95 confirm < 500 ms;
+# payment processing lag < 30 s. Burn-rate alerts follow the multi-window, multi-burn-rate pattern
+# (Google SRE workbook, ch. 5): fast burn pages, slow burn opens a ticket.
+groups:
+  - name: seatsurge-slo-recording
+    interval: 15s
+    rules:
+      # Error ratio of booking confirmations (5xx / all) over several windows. 4xx (seat taken, hold
+      # expired, validation) are the client's problem and count as good events.
+      - record: slo:booking_confirm_errors:ratio_rate5m
+        expr: |
+          sum(rate(http_server_request_duration_seconds_count{job="booking",method="POST",route="/bookings",status=~"5.."}[5m]))
+          /
+          sum(rate(http_server_request_duration_seconds_count{job="booking",method="POST",route="/bookings"}[5m]))
+      - record: slo:booking_confirm_errors:ratio_rate30m
+        expr: |
+          sum(rate(http_server_request_duration_seconds_count{job="booking",method="POST",route="/bookings",status=~"5.."}[30m]))
+          /
+          sum(rate(http_server_request_duration_seconds_count{job="booking",method="POST",route="/bookings"}[30m]))
+      - record: slo:booking_confirm_errors:ratio_rate1h
+        expr: |
+          sum(rate(http_server_request_duration_seconds_count{job="booking",method="POST",route="/bookings",status=~"5.."}[1h]))
+          /
+          sum(rate(http_server_request_duration_seconds_count{job="booking",method="POST",route="/bookings"}[1h]))
+      - record: slo:booking_confirm_errors:ratio_rate6h
+        expr: |
+          sum(rate(http_server_request_duration_seconds_count{job="booking",method="POST",route="/bookings",status=~"5.."}[6h]))
+          /
+          sum(rate(http_server_request_duration_seconds_count{job="booking",method="POST",route="/bookings"}[6h]))
+      - record: slo:booking_confirm_latency:p95_5m
+        expr: |
+          histogram_quantile(0.95, sum by (le) (
+            rate(http_server_request_duration_seconds_bucket{job="booking",method="POST",route="/bookings"}[5m])
+          ))
+      - record: slo:booking_payment_lag:p95_5m
+        expr: histogram_quantile(0.95, sum by (le) (rate(booking_payment_lag_seconds_bucket[5m])))
+
+  - name: seatsurge-alerts
+    rules:
+      # Budget = 0.5 % errors. 14.4x burn spends 2 % of a 30-day budget in 1 hour.
+      - alert: BookingAvailabilityFastBurn
+        expr: |
+          slo:booking_confirm_errors:ratio_rate1h > (14.4 * 0.005)
+          and
+          slo:booking_confirm_errors:ratio_rate5m > (14.4 * 0.005)
+        for: 2m
+        labels:
+          severity: page
+          slo: booking-availability
+        annotations:
+          summary: "Booking confirmations are failing fast enough to burn the monthly error budget in ~2 days"
+          description: "{{ $value | humanizePercentage }} of POST /bookings returned 5xx over the last 5 minutes (SLO 99.5 %)."
+          runbook_url: docs/runbooks/booking-availability-burn.md
+      # 6x burn spends 5 % of the budget in 6 hours.
+      - alert: BookingAvailabilitySlowBurn
+        expr: |
+          slo:booking_confirm_errors:ratio_rate6h > (6 * 0.005)
+          and
+          slo:booking_confirm_errors:ratio_rate30m > (6 * 0.005)
+        for: 15m
+        labels:
+          severity: ticket
+          slo: booking-availability
+        annotations:
+          summary: "Booking confirmations are steadily burning the error budget"
+          description: "{{ $value | humanizePercentage }} of POST /bookings returned 5xx over 30 minutes (SLO 99.5 %)."
+          runbook_url: docs/runbooks/booking-availability-burn.md
+
+      - alert: BookingConfirmLatencyHigh
+        expr: slo:booking_confirm_latency:p95_5m > 0.5
+        for: 10m
+        labels:
+          severity: page
+          slo: booking-latency
+        annotations:
+          summary: "p95 of POST /bookings is above 500 ms"
+          description: "p95 confirm latency is {{ $value | humanizeDuration }} (SLO < 500 ms)."
+          runbook_url: docs/runbooks/booking-confirm-latency.md
+
+      - alert: PaymentLagHigh
+        expr: slo:booking_payment_lag:p95_5m > 30
+        for: 5m
+        labels:
+          severity: page
+          slo: payment-lag
+        annotations:
+          summary: "Bookings take more than 30 s to reach their final payment status"
+          description: "p95 time from booking to CONFIRMED/FAILED is {{ $value | humanizeDuration }} (SLO < 30 s)."
+          runbook_url: docs/runbooks/payment-lag.md
+
+      - alert: DeadLetterQueueNotEmpty
+        expr: max(rabbitmq_detailed_queue_messages{queue="worker.booking-created.dlq"}) > 0
+        for: 1m
+        labels:
+          severity: ticket
+        annotations:
+          summary: "Messages are waiting in the worker dead-letter queue"
+          description: "{{ $value }} booking.created message(s) gave up after retries or were malformed."
+          runbook_url: docs/runbooks/dead-letter-queue.md
+
+      - alert: OutboxLagHigh
+        expr: max(outbox_lag_seconds) > 60
+        for: 2m
+        labels:
+          severity: page
+        annotations:
+          summary: "Booking events are not being published to RabbitMQ"
+          description: "The oldest unpublished outbox row is {{ $value | humanizeDuration }} old."
+          runbook_url: docs/runbooks/outbox-lag.md
+
+      - alert: ServiceDown
+        expr: up{job=~"auth|catalog|booking|booking-relay|worker"} == 0
+        for: 1m
+        labels:
+          severity: page
+        annotations:
+          summary: "{{ $labels.job }} ({{ $labels.instance }}) is not answering scrapes"
+          description: "Prometheus can't scrape {{ $labels.instance }} for 1 minute."
+          runbook_url: docs/runbooks/service-down.md

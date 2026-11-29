@@ -1,5 +1,6 @@
 # SeatSurge local stack. Run through the Makefile: `make up` (profile core).
-# Profiles keep a small laptop usable:  core = proxy + data stores + services;  obs/tools come later.
+# Profiles keep a small laptop usable:  core = proxy + data stores + services + frontend;
+# obs = Alloy, Prometheus, Loki, Tempo, Grafana (`make up-obs`).
 name: seatsurge
 
 x-logging: &default-logging
@@ -13,6 +14,12 @@ x-session-env: &session-env
   SESSION_REDIS_DB: "0"
   SESSION_IDLE_TTL_S: ${SESSION_IDLE_TTL_S:-28800}
   SESSION_ABSOLUTE_TTL_S: ${SESSION_ABSOLUTE_TTL_S:-604800}
+
+# Tracing (ADR-0007): off unless `make up-obs` sets OTEL_ENABLED=true and starts Alloy.
+x-otel-env: &otel-env
+  OTEL_ENABLED: ${OTEL_ENABLED:-false}
+  OTEL_EXPORTER_OTLP_ENDPOINT: http://alloy:4318
+  OTEL_SAMPLE_RATIO: ${OTEL_SAMPLE_RATIO:-1.0}
 
 # RabbitMQ connection for booking (relay) and worker. Merge with `<<: *rabbit-env`.
 x-rabbit-env: &rabbit-env
@@ -31,6 +38,10 @@ volumes:
   postgres-data:
   redis-data:
   rabbitmq-data:
+  prometheus-data:
+  loki-data:
+  tempo-data:
+  grafana-data:
 
 services:
   traefik:
@@ -153,6 +164,7 @@ services:
     profiles: [core]
     restart: unless-stopped
     environment:
+      <<: *otel-env
       SERVICE_NAME: hello
       ENVIRONMENT: ${ENVIRONMENT:-local}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
@@ -180,7 +192,7 @@ services:
     labels:
       traefik.enable: "true"
       traefik.http.routers.hello.entrypoints: web
-      traefik.http.routers.hello.rule: "Path(`/api/hello`) || PathPrefix(`/api/hello/`)"
+      traefik.http.routers.hello.rule: "(Path(`/api/hello`) || PathPrefix(`/api/hello/`)) && !Path(`/api/hello/metrics`)"
       traefik.http.routers.hello.middlewares: hello-strip
       traefik.http.middlewares.hello-strip.stripprefix.prefixes: /api/hello
       traefik.http.services.hello.loadbalancer.server.port: "8000"
@@ -197,7 +209,7 @@ services:
     profiles: [core]
     restart: unless-stopped
     environment:
-      <<: *session-env
+      <<: [*session-env, *otel-env]
       SERVICE_NAME: auth
       ENVIRONMENT: ${ENVIRONMENT:-local}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
@@ -231,7 +243,7 @@ services:
     labels:
       traefik.enable: "true"
       traefik.http.routers.auth.entrypoints: web
-      traefik.http.routers.auth.rule: "Path(`/api/auth`) || PathPrefix(`/api/auth/`)"
+      traefik.http.routers.auth.rule: "(Path(`/api/auth`) || PathPrefix(`/api/auth/`)) && !Path(`/api/auth/metrics`)"
       traefik.http.routers.auth.middlewares: auth-strip
       traefik.http.middlewares.auth-strip.stripprefix.prefixes: /api/auth
       traefik.http.services.auth.loadbalancer.server.port: "8000"
@@ -249,7 +261,7 @@ services:
     profiles: [core]
     restart: unless-stopped
     environment:
-      <<: *session-env
+      <<: [*session-env, *otel-env]
       SERVICE_NAME: catalog
       ENVIRONMENT: ${ENVIRONMENT:-local}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
@@ -298,7 +310,7 @@ services:
     profiles: [core]
     restart: unless-stopped
     environment: &booking-env
-      <<: [*session-env, *rabbit-env]
+      <<: [*session-env, *rabbit-env, *otel-env]
       SERVICE_NAME: booking
       ENVIRONMENT: ${ENVIRONMENT:-local}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
@@ -379,7 +391,7 @@ services:
     profiles: [core]
     restart: unless-stopped
     environment:
-      <<: *rabbit-env
+      <<: [*rabbit-env, *otel-env]
       SERVICE_NAME: worker
       ENVIRONMENT: ${ENVIRONMENT:-local}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
@@ -433,10 +445,131 @@ services:
     labels:
       traefik.enable: "true"
       traefik.http.routers.frontend.entrypoints: web
-      traefik.http.routers.frontend.rule: "PathPrefix(`/`)"
+      traefik.http.routers.frontend.rule: "PathPrefix(`/`) && !PathPrefix(`/api/`)"
       traefik.http.routers.frontend.priority: "1"   # lowest: every /api/<svc> router wins over it
       traefik.http.services.frontend.loadbalancer.server.port: "8080"
     deploy:
       resources:
         limits: { memory: 64m }
+    logging: *default-logging
+
+  # --- observability (profile obs: `make up-obs`) -------------------------------------------
+  # Alloy collects everything: OTLP traces → Tempo, scraped metrics → Prometheus, container logs → Loki.
+  alloy:
+    image: grafana/alloy:v1.22.0
+    profiles: [obs]
+    restart: unless-stopped
+    command: ["run", "--server.http.listen-addr=0.0.0.0:12345", "--storage.path=/tmp/alloy",
+              "/etc/alloy/config.alloy"]
+    volumes:
+      - ./alloy/config.alloy:/etc/alloy/config.alloy:ro
+      # Read-only Docker API: container discovery for logs (local only, like Traefik).
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    ports:
+      - "127.0.0.1:${ALLOY_UI_PORT:-12345}:12345"
+    networks: [edge, backend]
+    tmpfs: [/tmp]
+    security_opt: ["no-new-privileges:true"]
+    deploy:
+      resources:
+        limits: { memory: 256m }
+    logging: *default-logging
+
+  prometheus:
+    image: prom/prometheus:v3.16.0
+    profiles: [obs]
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=3d
+      - --web.enable-remote-write-receiver
+      - --web.enable-lifecycle
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./prometheus/rules:/etc/prometheus/rules:ro
+      - prometheus-data:/prometheus
+    ports:
+      - "127.0.0.1:${PROMETHEUS_PORT:-9090}:9090"
+    networks: [backend]
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:9090/-/ready"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+    deploy:
+      resources:
+        limits: { memory: 384m }
+    logging: *default-logging
+
+  loki:
+    image: grafana/loki:3.7.11
+    profiles: [obs]
+    restart: unless-stopped
+    command: ["-config.file=/etc/loki/loki.yml"]
+    volumes:
+      - ./loki/loki.yml:/etc/loki/loki.yml:ro
+      - loki-data:/loki
+    networks: [backend]
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: ["no-new-privileges:true"]
+    deploy:
+      resources:
+        limits: { memory: 256m }
+    logging: *default-logging
+
+  tempo:
+    image: grafana/tempo:2.10.10
+    profiles: [obs]
+    restart: unless-stopped
+    command: ["-config.file=/etc/tempo/tempo.yml"]
+    user: "10001"
+    volumes:
+      - ./tempo/tempo.yml:/etc/tempo/tempo.yml:ro
+      - tempo-data:/var/tempo
+    networks: [backend]
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: ["no-new-privileges:true"]
+    deploy:
+      resources:
+        limits: { memory: 256m }
+    logging: *default-logging
+
+  grafana:
+    image: grafana/grafana:13.3.2
+    profiles: [obs]
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      # Set GRAFANA_ADMIN_PASSWORD in .env. Grafana is bound to 127.0.0.1; viewers need no login.
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/seatsurge-platform.json
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    ports:
+      - "127.0.0.1:${GRAFANA_PORT:-3000}:3000"
+    networks: [backend]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:3000/api/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 20
+      start_period: 20s
+    depends_on:
+      prometheus: { condition: service_healthy }
+    deploy:
+      resources:
+        limits: { memory: 256m }
     logging: *default-logging

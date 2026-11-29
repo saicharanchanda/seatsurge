@@ -16,6 +16,14 @@ api:
 ping:
   entryPoint: traefik
 
+# Prometheus metrics on the internal entry point (traefik:8081/metrics), scraped by Alloy.
+metrics:
+  prometheus:
+    entryPoint: traefik
+    addServicesLabels: true
+    addRoutersLabels: true
+    buckets: [0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5]
+
 providers:
   docker:
     exposedByDefault: false        # a container is routed only if it sets traefik.enable=true

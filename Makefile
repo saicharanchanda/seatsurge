@@ -13,7 +13,7 @@ PY_PACKAGES := libs/common $(patsubst %/pyproject.toml,%,$(wildcard services/*/p
 # Services with Alembic migrations (have an alembic.ini).
 MIGRATED_SERVICES := $(patsubst services/%/alembic.ini,%,$(wildcard services/*/alembic.ini))
 
-.PHONY: help env sync up up-obs down nuke ps logs migrate seed admin test-env test test-unit test-integration lint fmt frontend-deps e2e loadtest
+.PHONY: help env sync up down nuke ps logs migrate seed admin test-env test test-unit test-integration lint fmt frontend-deps e2e up-obs obs-down obs-check dashboards loadtest
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  \033[36m%-18s\033[0m %s\n", $$1, $$2}'
@@ -35,8 +35,20 @@ up: .env ## Start core stack (traefik, postgres, redis, rabbitmq, services), wai
 	$(COMPOSE) --profile core up -d --build --wait
 	@$(MAKE) migrate
 
-up-obs: .env ## Start core + observability stack (Phase 6)
-	@echo "up-obs: not implemented yet (observability stack lands in Phase 6)"
+up-obs: .env ## Core + observability (Alloy, Prometheus, Loki, Tempo, Grafana :3000) with tracing on
+	OTEL_ENABLED=true $(COMPOSE) --profile core --profile obs up -d --build --wait
+	@$(MAKE) migrate
+	@echo "Grafana http://localhost:3000   Prometheus http://localhost:9090   Alloy http://localhost:12345"
+
+obs-down: .env ## Stop only the observability stack and turn tracing off again (keeps its data)
+	$(COMPOSE) --profile obs stop alloy prometheus loki tempo grafana
+	$(COMPOSE) --profile core up -d --wait
+
+obs-check: ## promtool: validate Prometheus config + alert rules and run the rule unit tests (Docker)
+	@bash scripts/obs-check.sh
+
+dashboards: ## Regenerate Grafana dashboard JSON from scripts/gen_dashboards.py
+	$(UV) run --all-packages python scripts/gen_dashboards.py
 
 down: .env ## Stop everything (keeps volumes)
 	$(COMPOSE) --profile '*' down
