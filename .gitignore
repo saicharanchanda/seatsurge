@@ -17,3 +17,6 @@ coverage/
 .idea/
 .vscode/
 docs/results/raw/
+
+# Security scan reports (make scan)
+scan-results/

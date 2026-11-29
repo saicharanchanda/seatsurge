@@ -13,7 +13,7 @@ PY_PACKAGES := libs/common $(patsubst %/pyproject.toml,%,$(wildcard services/*/p
 # Services with Alembic migrations (have an alembic.ini).
 MIGRATED_SERVICES := $(patsubst services/%/alembic.ini,%,$(wildcard services/*/alembic.ini))
 
-.PHONY: help env sync up down nuke ps logs migrate seed admin test-env test test-unit test-integration lint fmt frontend-deps e2e up-obs obs-down obs-check dashboards loadtest
+.PHONY: help env sync up down nuke ps logs migrate seed admin test-env test test-unit test-integration lint fmt frontend-deps e2e up-obs obs-down obs-check dashboards scan loadtest
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  \033[36m%-18s\033[0m %s\n", $$1, $$2}'
@@ -131,5 +131,8 @@ frontend-deps: ## Install the frontend's locked npm dependencies (npm ci)
 e2e: .env ## Playwright happy path (official image) against the running stack; payments forced to succeed
 	@bash scripts/e2e.sh
 
-loadtest: ## k6 flash-sale scenario (Phase 7)
-	@echo "loadtest: not implemented yet (k6 scenarios arrive in Phase 7)"
+scan: .env ## Security scans in Docker: gitleaks (history), Trivy (all images, fails on CRITICAL in ours), ZAP baseline
+	@bash scripts/scan.sh
+
+loadtest: .env ## k6 flash sale: 1,000 users, 100 seats, then SQL proof of no double sale (replicas=3 to scale booking)
+	@REPLICAS=$(or $(replicas),1) bash scripts/loadtest.sh
