@@ -4,9 +4,17 @@ import logging
 from datetime import timedelta
 from typing import cast
 
-from fastapi import APIRouter, Request, Response, status
+from fastapi import APIRouter, Depends, Request, Response, status
 
-from app.api.deps import ClientIp, DbSession, PasswordsDep, RateLimiterDep, SessionWriterDep, SettingsDep
+from app.api.deps import (
+    ClientIp,
+    DbSession,
+    PasswordsDep,
+    RateLimiterDep,
+    SessionWriterDep,
+    SettingsDep,
+    require_allowed_origin,
+)
 from app.schemas.auth import LoginRequest, MessageResponse, SessionResponse, SignupRequest, UserOut
 from app.services import accounts
 from app.services.accounts import LockoutPolicy, LoginOutcome
@@ -41,7 +49,12 @@ def _clear_session_cookie(response: Response, settings: Settings) -> None:
     )
 
 
-@router.post("/signup", status_code=status.HTTP_201_CREATED, response_model=MessageResponse)
+@router.post(
+    "/signup",
+    status_code=status.HTTP_201_CREATED,
+    response_model=MessageResponse,
+    dependencies=[Depends(require_allowed_origin)],
+)
 async def signup(
     body: SignupRequest,
     db: DbSession,
@@ -57,7 +70,7 @@ async def signup(
     return MessageResponse(message=SIGNUP_ACCEPTED)
 
 
-@router.post("/login", response_model=SessionResponse)
+@router.post("/login", response_model=SessionResponse, dependencies=[Depends(require_allowed_origin)])
 async def login(
     body: LoginRequest,
     request: Request,
@@ -113,6 +126,19 @@ async def logout(
     await writer.delete(request.cookies[SESSION_COOKIE])
     _clear_session_cookie(response, settings)
     logger.info("logout", extra={"user_id": str(session.user_id)})
+
+
+@router.post("/sessions/revoke-all", status_code=status.HTTP_204_NO_CONTENT)
+async def revoke_all_sessions(
+    response: Response,
+    session: CurrentSession,
+    writer: SessionWriterDep,
+    settings: SettingsDep,
+) -> None:
+    """Log out everywhere: delete every session of the current user, this one included."""
+    revoked = await writer.revoke_all(session.user_id)
+    _clear_session_cookie(response, settings)
+    logger.info("sessions_revoked", extra={"user_id": str(session.user_id), "count": revoked})
 
 
 @router.get("/me", response_model=SessionResponse)

@@ -43,7 +43,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         state.session_reader = SessionReader(
             state.redis_sessions, settings.session_idle_ttl_s, settings.session_absolute_ttl_s
         )
-        state.session_writer = SessionWriter(state.redis_sessions, settings.session_idle_ttl_s)
+        state.session_writer = SessionWriter(
+            state.redis_sessions, settings.session_idle_ttl_s, settings.session_absolute_ttl_s
+        )
         state.rate_limiter = RateLimiter(state.redis_ratelimit)
         state.passwords = Passwords(
             settings.argon2_time_cost, settings.argon2_memory_kib, settings.argon2_parallelism
@@ -63,6 +65,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         version="0.1.0",
         root_path=settings.root_path,
         lifespan=lifespan,
+        **settings.api_docs(),
         responses={"4XX": {"model": ErrorResponse}, "5XX": {"model": ErrorResponse}},
     )
     install_error_handlers(app)

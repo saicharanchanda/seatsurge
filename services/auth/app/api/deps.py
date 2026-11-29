@@ -14,6 +14,7 @@ from app.services.sessions import SessionWriter
 from app.settings import Settings, get_settings
 from seatsurge_common import db, redis
 from seatsurge_common.db import session_scope
+from seatsurge_common.errors import ForbiddenError
 
 
 def settings_dep() -> Settings:
@@ -41,8 +42,22 @@ def rate_limiter_dep(request: Request) -> RateLimiter:
 
 
 def client_ip(request: Request) -> str:
-    # Uvicorn runs with --proxy-headers, so behind Traefik this is the real client from X-Forwarded-For.
+    # Uvicorn runs with --proxy-headers and trusts X-Forwarded-For only from FORWARDED_ALLOW_IPS (Traefik's
+    # address in Compose), so this is the real client and a client can't spoof it.
     return request.client.host if request.client else "unknown"
+
+
+def require_allowed_origin(request: Request, settings: Annotated[Settings, Depends(settings_dep)]) -> None:
+    """Second layer against login CSRF on the endpoints that set the session cookie.
+
+    SameSite=Lax already keeps cross-site POSTs from carrying cookies, but login and signup need no cookie
+    to do harm (an attacker could log a victim into the attacker's account). Browsers always send
+    `Origin` on cross-origin POSTs, so a request with a foreign Origin is refused. Requests without an
+    Origin header (curl, server-to-server) are allowed: they aren't driven by a victim's browser.
+    """
+    origin = request.headers.get("origin")
+    if origin is not None and origin not in settings.allowed_origin_set:
+        raise ForbiddenError("Requests from this origin are not allowed", code="origin_not_allowed")
 
 
 def readiness_checks(request: Request) -> dict[str, Check]:

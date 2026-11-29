@@ -15,6 +15,16 @@ class Settings(ServiceSettings):
     # as a secure origin, so local development works with it enabled.
     cookie_secure: bool = True
 
+    # Origins allowed to call /login and /signup from a browser (comma-separated, exact match).
+    allowed_origins: str = "http://localhost:8080,http://127.0.0.1:8080,http://localhost:5173"
+
+    # `python -m app.cli loadtest-sessions` refuses to run outside these environments.
+    loadtest_environments: str = "local,test"
+
+    @property
+    def allowed_origin_set(self) -> frozenset[str]:
+        return frozenset(o.strip().rstrip("/") for o in self.allowed_origins.split(",") if o.strip())
+
     # Rate limits (Redis db3, fixed windows). Checked before any password hashing.
     ratelimit_redis_db: int = Field(default=3, ge=0, le=15)
     login_ip_limit: int = Field(default=20, ge=1)
