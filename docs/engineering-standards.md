@@ -136,6 +136,8 @@ make frontend-deps # npm ci for the frontend (needed once for make lint/test)
 make e2e           # Playwright happy path (official image) against the running stack
 make loadtest      # k6 flash sale (1,000 users, 100 seats) + SQL proof; replicas=3 to scale booking
 make scan          # gitleaks, Trivy (all images), ZAP baseline, in Docker
+make helm-check    # helm lint + kubeconform on the rendered chart (Docker, no cluster)
+make kind-up       # kind cluster + chart + smoke test (needs kind, kubectl, helm); make kind-down
 ```
 
 Local URLs (via Traefik on :8080): app `http://localhost:8080`, API `http://localhost:8080/api/<svc>`,

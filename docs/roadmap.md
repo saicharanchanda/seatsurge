@@ -85,8 +85,9 @@ Work top to bottom. One item at a time. Tick `[x]` when the Definition of Done i
   - [ ] Dedicated `worker_svc` DB role with narrow grants (ADR-0006 follow-up; needs a new secret in `.env`)
 
 ## Phase 8 — Kubernetes locally (kind)
-- [ ] Helm chart per service (or umbrella chart), probes, resources, PDBs, HPA
-- [ ] kind cluster + ingress + metrics-server; deploy and run the smoke test
+- [x] Helm umbrella chart (`deploy/helm/seatsurge`): per-service values, probes, resources, PDBs, HPA, migration hook Jobs, Ingress, restricted pod security; `make helm-check` (helm lint + kubeconform, no cluster needed) → [docs/kubernetes.md](kubernetes.md)
+- [x] kind cluster config + `scripts/kind-up.sh` (ingress-nginx, metrics-server, image load, install, seed, smoke test)
+- [ ] **Deploy to kind and run the smoke test: BLOCKED** (`kind` is not installed; installing it needs approval)
 
 ## Phase 9 — Azure (later)
 - [ ] Terraform: VNet, AKS, ACR, Postgres Flexible Server, Key Vault, monitoring
