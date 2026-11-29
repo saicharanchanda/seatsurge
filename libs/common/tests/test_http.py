@@ -143,3 +143,35 @@ async def test_request_deadline_turns_a_hang_into_503() -> None:
     assert response.json()["error"]["code"] == "deadline_exceeded"
     assert response.headers["retry-after"] == "5"
     assert response.headers["x-request-id"]
+
+
+class _PgError(Exception):
+    def __init__(self, sqlstate: str) -> None:
+        super().__init__(f"sqlstate {sqlstate}")
+        self.sqlstate = sqlstate
+
+
+@pytest.mark.parametrize(
+    ("sqlstate", "status"),
+    [
+        ("57P03", 503),  # cannot connect now: Postgres restarting (seen in the drill)
+        ("57P01", 503),  # admin shutdown
+        ("08006", 503),  # connection failure
+        ("42601", 500),  # syntax error: a bug, not an outage
+        ("23505", 500),  # unique violation that nobody handled: a bug
+    ],
+)
+async def test_database_errors_are_classified(sqlstate: str, status: int) -> None:
+    app = FastAPI()
+    install_error_handlers(app)
+    app.add_middleware(RequestContextMiddleware)
+
+    @app.get("/db")
+    async def db() -> None:
+        raise sqlalchemy.exc.DBAPIError("SELECT 1", {}, _PgError(sqlstate))
+
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        response = await client.get("/db")
+
+    assert response.status_code == status

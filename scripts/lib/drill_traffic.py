@@ -57,9 +57,8 @@ def call(
 
 def user(base: str, show: str, session: dict[str, str], stop: float, start: float, stats: Stats) -> None:
     while time.time() < stop:
-        second = int(time.time() - start)
         status, avail = call(base, "GET", f"/api/booking/shows/{show}/availability", session)
-        stats.add(second, f"avail:{status}")
+        stats.add(int(time.time() - start), f"avail:{status}")  # bucket by completion time
         if status != 200:
             time.sleep(0.5)
             continue
@@ -71,7 +70,7 @@ def user(base: str, show: str, session: dict[str, str], stop: float, start: floa
         status, hold = call(
             base, "POST", "/api/booking/holds", session, {"show_id": show, "seat_ids": [random.choice(free)]}
         )
-        stats.add(second, f"hold:{status}")
+        stats.add(int(time.time() - start), f"hold:{status}")  # bucket by completion time
         if status != 201:
             time.sleep(0.3)
             continue
@@ -83,7 +82,7 @@ def user(base: str, show: str, session: dict[str, str], stop: float, start: floa
             {"hold_id": hold["hold_id"]},
             key=f"drill-{uuid.uuid4().hex}",
         )
-        stats.add(second, f"confirm:{status}")
+        stats.add(int(time.time() - start), f"confirm:{status}")  # bucket by completion time
         if status == 201:
             with stats.lock:
                 stats.bookings.append(str(booking["id"]))

@@ -177,6 +177,26 @@ async def _handle_dependency_error(_: Request, exc: Exception) -> JSONResponse:
     )
 
 
+def is_connection_problem(exc: sqlalchemy.exc.DBAPIError) -> bool:
+    """True for "the database is unreachable or restarting", False for a real query error.
+
+    During a Postgres restart asyncpg raises CannotConnectNowError ("the database system is shutting down"),
+    which SQLAlchemy wraps as a plain DBAPIError, not OperationalError. SQLSTATE class 08 (connection
+    exception) and 57P01 to 57P03 (admin/crash shutdown, cannot connect now) are outages; anything else
+    (syntax, constraint, permission) is a bug and stays a 500.
+    """
+    if exc.connection_invalidated:
+        return True
+    sqlstate = str(getattr(exc.orig, "sqlstate", "") or "")
+    return sqlstate.startswith("08") or sqlstate in {"57P01", "57P02", "57P03"}
+
+
+async def _handle_db_error(request: Request, exc: Exception) -> JSONResponse:
+    if isinstance(exc, sqlalchemy.exc.DBAPIError) and is_connection_problem(exc):
+        return await _handle_dependency_error(request, exc)
+    return await _handle_unexpected(request, exc)
+
+
 async def _handle_unexpected(_: Request, exc: Exception) -> JSONResponse:
     logger.exception("unhandled_exception", exc_info=exc)
     return error_response(500, "internal_error", "Internal server error")
@@ -188,6 +208,7 @@ def install_error_handlers(app: FastAPI) -> None:
         AppError: _handle_app_error,
         StarletteHTTPException: _handle_http_exception,
         RequestValidationError: _handle_validation_error,
+        sqlalchemy.exc.DBAPIError: _handle_db_error,
         **dict.fromkeys(DEPENDENCY_ERRORS, _handle_dependency_error),
         Exception: _handle_unexpected,
     }
