@@ -102,13 +102,14 @@ booking.tickets(booking_id pk, code unique, qr_payload, issued_at)              
 
 | Layer | Control |
 |---|---|
-| Edge | Traefik: security headers, request size limits, rate limiting; TLS later via cert-manager |
-| Identity | Argon2id, server-side sessions, cookie flags, CSRF, lockout, session rotation |
-| Authorization | Role check (`user`, `admin`) in a shared dependency; users only see their own bookings |
+| Edge | Traefik: strict CSP + COOP/COEP/CORP, HSTS (with TLS), X-Frame-Options, nosniff, 1 MiB body limit; rate limits (auth per IP, holds per session); `/readyz`, `/metrics` and API docs not routed; TLS later via cert-manager |
+| Identity | Argon2id, server-side sessions, cookie flags, CSRF, lockout, session rotation, Origin allow-list on login/signup, "log out everywhere" (per-user session index) |
+| Authorization | Role check (`user`, `admin`) in a shared dependency; role changes end the user's sessions; users only see their own bookings |
 | Data | Per-service Postgres roles scoped to their own schema; no superuser in app config |
-| Secrets | `.env` locally → Azure Key Vault + Workload Identity on AKS |
-| Containers | non-root, minimal base, read-only FS, no shell in the final stage where possible |
-| Supply chain (later) | gitleaks, Trivy, Checkov, ZAP in CI; pinned dependencies |
+| Secrets | `.env` locally (git-ignored, gitleaks-checked) → Azure Key Vault + Workload Identity on AKS |
+| Containers | non-root, Alpine/`scratch` runtime without pip or build tools, read-only root FS, `cap_drop: ALL`, no-new-privileges, memory limits |
+| Resilience | dependency outages → 503 + Retry-After; 8 s request deadline; outbox + retries keep bookings safe through Redis/Postgres/relay/worker failures ([failure drills](results/failure-drills.md)) |
+| Supply chain | `make scan`: gitleaks, Trivy, ZAP baseline locally ([results](results/security.md)); Checkov + CI gates on Azure later; pinned dependencies and image tags |
 | Network (AKS) | NetworkPolicies: only the services can reach the DB, only booking and worker can reach RabbitMQ |
 
 ## 6. Observability model

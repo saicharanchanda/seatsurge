@@ -134,7 +134,8 @@ make lint          # ruff, mypy, eslint, prettier, tsc
 make logs s=<svc>  # follow logs of one service
 make frontend-deps # npm ci for the frontend (needed once for make lint/test)
 make e2e           # Playwright happy path (official image) against the running stack
-make loadtest      # k6 flash-sale scenario
+make loadtest      # k6 flash sale (1,000 users, 100 seats) + SQL proof; replicas=3 to scale booking
+make scan          # gitleaks, Trivy (all images), ZAP baseline, in Docker
 ```
 
 Local URLs (via Traefik on :8080): app `http://localhost:8080`, API `http://localhost:8080/api/<svc>`,
