@@ -23,7 +23,10 @@ http:
           object-src 'none'; base-uri 'self'
         permissionsPolicy: "camera=(), microphone=(), geolocation=(), payment=()"
         customResponseHeaders:
+          # Cross-origin isolation (ZAP baseline): the app loads nothing from other origins.
           Cross-Origin-Opener-Policy: same-origin
+          Cross-Origin-Embedder-Policy: require-corp
+          Cross-Origin-Resource-Policy: same-origin
           Server: ""            # don't advertise the proxy
           X-Powered-By: ""
 
