@@ -1,0 +1,26 @@
+{
+  "label": "1x-booking",
+  "show_id": "75ba8a47-cab0-44c9-8ee6-faef13069afd",
+  "vus": 1000,
+  "duration_s": 31.145849311000003,
+  "requests": 4060,
+  "rps": 130.35444817894566,
+  "failed_rate": 0,
+  "p95_ms": {
+    "all": 3927.214407049998,
+    "hold": 3462.314261799948,
+    "confirm": 3450.0899623
+  },
+  "p99_ms": {
+    "hold": 5875.937472999998,
+    "confirm": 4922.678138650001
+  },
+  "holds_won": 100,
+  "holds_lost": 1193,
+  "holds_rate_limited": 0,
+  "bookings_created": 100,
+  "bookings_rejected": 0,
+  "seats_booked": 115,
+  "sold_out_seen_by_vus": 900,
+  "thresholds_ok": false
+}
