@@ -1,0 +1,17 @@
+# kind cluster for SeatSurge (scripts/kind-up.sh). One control-plane + two workers so topology spread,
+# PDBs and rolling updates have somewhere to go. ingress-nginx on the control plane, published on
+# http://localhost:8088 (8080 is the Compose stack's Traefik).
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: seatsurge
+nodes:
+  - role: control-plane
+    labels:
+      ingress-ready: "true"
+    extraPortMappings:
+      - containerPort: 80
+        hostPort: 8088
+        listenAddress: 127.0.0.1
+        protocol: TCP
+  - role: worker
+  - role: worker

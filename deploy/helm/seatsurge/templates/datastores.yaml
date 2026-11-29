@@ -1,0 +1,131 @@
+{{- /*
+DEV ONLY (kind): single-replica Postgres, Redis and RabbitMQ with emptyDir storage, so the chart runs on a
+laptop with nothing else installed. Data is lost when a pod restarts. Production uses managed services
+(Azure Database for PostgreSQL, Azure Managed Redis) and a RabbitMQ cluster, with datastores.enabled=false.
+*/}}
+{{- if .Values.datastores.enabled }}
+{{- $s := .Values.secrets.name }}
+{{- $img := .Values.datastores.images }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: seatsurge-postgres-init
+  labels:
+    {{- include "seatsurge.labels" . | nindent 4 }}
+data:
+  # Same script as deploy/compose/postgres/init (copied: Helm can't read files outside the chart).
+  01-schemas-roles.sh: |
+    {{- .Files.Get "files/01-schemas-roles.sh" | nindent 4 }}
+{{- range $store := list "postgres" "redis" "rabbitmq" }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: seatsurge-{{ $store }}
+  labels:
+    {{- include "seatsurge.labels" $ | nindent 4 }}
+spec:
+  selector:
+    app.kubernetes.io/name: {{ $store }}
+    app.kubernetes.io/instance: {{ $.Release.Name }}
+  ports:
+    - name: main
+      port: {{ index $.Values.datastores $store "port" }}
+{{- end }}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: seatsurge-postgres
+  labels:
+    {{- include "seatsurge.labels" . | nindent 4 }}
+spec:
+  serviceName: seatsurge-postgres
+  replicas: 1
+  selector:
+    matchLabels: { app.kubernetes.io/name: postgres, app.kubernetes.io/instance: {{ .Release.Name }} }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: postgres, app.kubernetes.io/instance: {{ .Release.Name }} }
+    spec:
+      containers:
+        - name: postgres
+          image: {{ $img.postgres }}
+          env:
+            - { name: POSTGRES_DB, value: {{ .Values.datastores.postgres.database | quote }} }
+            - { name: POSTGRES_USER, value: postgres }
+            - { name: POSTGRES_PASSWORD, valueFrom: { secretKeyRef: { name: {{ $s }}, key: postgres-password } } }
+            - { name: AUTH_DB_PASSWORD, valueFrom: { secretKeyRef: { name: {{ $s }}, key: auth-db-password } } }
+            - { name: CATALOG_DB_PASSWORD, valueFrom: { secretKeyRef: { name: {{ $s }}, key: catalog-db-password } } }
+            - { name: BOOKING_DB_PASSWORD, valueFrom: { secretKeyRef: { name: {{ $s }}, key: booking-db-password } } }
+            # The init script also creates the template service's role; hello isn't deployed here.
+            - { name: HELLO_DB_PASSWORD, valueFrom: { secretKeyRef: { name: {{ $s }}, key: postgres-password } } }
+          ports: [{ name: main, containerPort: 5432 }]
+          readinessProbe:
+            exec: { command: ["pg_isready", "-U", "postgres"] }
+            periodSeconds: 5
+          resources: { requests: { cpu: 100m, memory: 256Mi }, limits: { memory: 512Mi } }
+          volumeMounts:
+            - { name: data, mountPath: /var/lib/postgresql/data }
+            - { name: init, mountPath: /docker-entrypoint-initdb.d, readOnly: true }
+      volumes:
+        - { name: data, emptyDir: {} }
+        - { name: init, configMap: { name: seatsurge-postgres-init, defaultMode: 0555 } }
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: seatsurge-redis
+  labels:
+    {{- include "seatsurge.labels" . | nindent 4 }}
+spec:
+  serviceName: seatsurge-redis
+  replicas: 1
+  selector:
+    matchLabels: { app.kubernetes.io/name: redis, app.kubernetes.io/instance: {{ .Release.Name }} }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: redis, app.kubernetes.io/instance: {{ .Release.Name }} }
+    spec:
+      containers:
+        - name: redis
+          image: {{ $img.redis }}
+          command: ["sh", "-c", 'exec redis-server --requirepass "$REDIS_PASSWORD"']
+          env:
+            - { name: REDIS_PASSWORD, valueFrom: { secretKeyRef: { name: {{ $s }}, key: redis-password } } }
+            - { name: REDISCLI_AUTH, valueFrom: { secretKeyRef: { name: {{ $s }}, key: redis-password } } }
+          ports: [{ name: main, containerPort: 6379 }]
+          readinessProbe:
+            exec: { command: ["sh", "-c", "redis-cli ping | grep -q PONG"] }
+            periodSeconds: 5
+          resources: { requests: { cpu: 50m, memory: 64Mi }, limits: { memory: 256Mi } }
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: seatsurge-rabbitmq
+  labels:
+    {{- include "seatsurge.labels" . | nindent 4 }}
+spec:
+  serviceName: seatsurge-rabbitmq
+  replicas: 1
+  selector:
+    matchLabels: { app.kubernetes.io/name: rabbitmq, app.kubernetes.io/instance: {{ .Release.Name }} }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: rabbitmq, app.kubernetes.io/instance: {{ .Release.Name }} }
+    spec:
+      containers:
+        - name: rabbitmq
+          image: {{ $img.rabbitmq }}
+          env:
+            - { name: RABBITMQ_DEFAULT_USER, valueFrom: { secretKeyRef: { name: {{ $s }}, key: rabbitmq-user } } }
+            - { name: RABBITMQ_DEFAULT_PASS, valueFrom: { secretKeyRef: { name: {{ $s }}, key: rabbitmq-password } } }
+          ports: [{ name: main, containerPort: 5672 }]
+          readinessProbe:
+            exec: { command: ["rabbitmq-diagnostics", "-q", "ping"] }
+            periodSeconds: 10
+            timeoutSeconds: 10
+          resources: { requests: { cpu: 100m, memory: 256Mi }, limits: { memory: 512Mi } }
+{{- end }}

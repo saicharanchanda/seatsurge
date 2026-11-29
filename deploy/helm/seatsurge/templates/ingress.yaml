@@ -1,0 +1,72 @@
+{{- /*
+One Ingress per app with an `ingressPath`. APIs: /api/<svc>/... is passed to the app without the prefix
+(ingress-nginx rewrite), like Traefik's stripprefix in Compose. The frontend gets `/`.
+Internal endpoints (/readyz, /metrics) are not reachable through the API Ingresses: a separate
+Ingress routes those exact paths to a backend that doesn't exist, which ingress-nginx answers with 503.
+*/}}
+{{- if .Values.ingress.enabled }}
+{{- range $name, $app := .Values.apps }}
+{{- if and $app.ingressPath (ne $app.enabled false) }}
+{{- $ctx := dict "name" $name "root" $ "app" $app }}
+{{- $strip := ne $app.stripPrefix false }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "seatsurge.fullname" $ctx }}
+  labels:
+    {{- include "seatsurge.labels" $ | nindent 4 }}
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-body-size: 1m
+    {{- if $strip }}
+    nginx.ingress.kubernetes.io/use-regex: "true"
+    nginx.ingress.kubernetes.io/rewrite-target: /$2
+    {{- end }}
+spec:
+  ingressClassName: {{ $.Values.ingress.className }}
+  {{- with $.Values.ingress.tls }}
+  tls:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  rules:
+    - {{- with $.Values.ingress.host }}
+      host: {{ . }}
+      {{- end }}
+      http:
+        paths:
+          - path: {{ if $strip }}{{ $app.ingressPath }}(/|$)(.*){{ else }}{{ $app.ingressPath }}{{ end }}
+            pathType: {{ if $strip }}ImplementationSpecific{{ else }}Prefix{{ end }}
+            backend:
+              service:
+                name: {{ include "seatsurge.fullname" $ctx }}
+                port: { name: http }
+{{- end }}
+{{- end }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: seatsurge-internal-blocked
+  labels:
+    {{- include "seatsurge.labels" $ | nindent 4 }}
+  annotations:
+    nginx.ingress.kubernetes.io/use-regex: "true"
+spec:
+  ingressClassName: {{ $.Values.ingress.className }}
+  rules:
+    - {{- with $.Values.ingress.host }}
+      host: {{ . }}
+      {{- end }}
+      http:
+        paths:
+          {{- range $name, $app := .Values.apps }}
+          {{- if and $app.ingressPath (ne $app.stripPrefix false) (ne $app.enabled false) }}
+          - path: {{ $app.ingressPath }}/(readyz|metrics|docs|redoc|openapi\.json)$
+            pathType: ImplementationSpecific
+            backend:
+              service:
+                name: seatsurge-internal-blocked   # no such Service: ingress-nginx answers 503
+                port: { number: 80 }
+          {{- end }}
+          {{- end }}
+{{- end }}

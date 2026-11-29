@@ -1,0 +1,165 @@
+# SeatSurge Helm values. Production defaults: data stores are external, secrets come from an existing
+# Secret (Key Vault CSI on AKS). values-kind.yaml overrides this for a local kind cluster.
+
+global:
+  imageRegistry: ""          # e.g. myacr.azurecr.io/ ; empty = local images (kind load docker-image)
+  imageTag: dev
+  imagePullPolicy: IfNotPresent
+  environment: k8s           # ENVIRONMENT for every service (API docs are only on when "local")
+  logLevel: INFO
+
+# Where the data stores live. In production: managed Postgres / Redis and a RabbitMQ cluster.
+datastores:
+  enabled: false             # true = run dev-only single-replica Postgres, Redis, RabbitMQ in this release
+  postgres: { host: seatsurge-postgres, port: 5432, database: seatsurge }
+  redis: { host: seatsurge-redis, port: 6379 }
+  rabbitmq: { host: seatsurge-rabbitmq, port: 5672 }
+  images:
+    postgres: postgres:17.12-alpine3.24
+    redis: redis:7.4.12-alpine3.22
+    rabbitmq: rabbitmq:4.4.1-management-alpine
+
+# One Secret holds every credential. `create: false` (production) expects it to exist already.
+secrets:
+  name: seatsurge-secrets
+  create: false
+  values: {}                 # with create: true, the keys listed under `requiredKeys`
+  requiredKeys:
+    - postgres-password      # only used by the dev Postgres
+    - auth-db-password
+    - catalog-db-password
+    - booking-db-password
+    - redis-password
+    - rabbitmq-user
+    - rabbitmq-password
+
+# Session and tracing settings every service must agree on (ADR-0003, ADR-0007).
+shared:
+  SESSION_REDIS_DB: "0"
+  SESSION_IDLE_TTL_S: "28800"
+  SESSION_ABSOLUTE_TTL_S: "604800"
+  OTEL_ENABLED: "false"
+  OTEL_EXPORTER_OTLP_ENDPOINT: http://alloy.monitoring:4318
+  OTEL_SAMPLE_RATIO: "0.1"
+
+ingress:
+  enabled: true
+  className: nginx
+  host: ""                   # empty = any host
+  tls: []                    # [{secretName: seatsurge-tls, hosts: [tickets.example.com]}] with cert-manager
+
+# Pod security for every app container: non-root, read-only root FS, no capabilities, seccomp default.
+podSecurity:
+  runAsNonRoot: true
+  seccompProfile: { type: RuntimeDefault }
+containerSecurity:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities: { drop: [ALL] }
+
+# --- the services -------------------------------------------------------------------------------
+# Per app: image, port, replicas, resources, probes, env (plain), secretEnv (env var → key in the Secret),
+# ingress path (stripped before reaching the app), migrations (Alembic hook Job), hpa, pdb.
+apps:
+  auth:
+    image: seatsurge/auth
+    port: 8000
+    uid: 10001
+    replicas: 2
+    resources: { requests: { cpu: 100m, memory: 192Mi }, limits: { memory: 384Mi } }
+    ingressPath: /api/auth
+    migrations: true
+    env:
+      ROOT_PATH: /api/auth
+      DB_USER: auth_svc
+      RATELIMIT_REDIS_DB: "3"
+      COOKIE_SECURE: "true"
+    secretEnv:
+      DB_PASSWORD: auth-db-password
+    hpa: { enabled: true, minReplicas: 2, maxReplicas: 4, cpu: 70 }
+    pdb: { minAvailable: 1 }
+
+  catalog:
+    image: seatsurge/catalog
+    port: 8000
+    uid: 10001
+    replicas: 2
+    resources: { requests: { cpu: 100m, memory: 128Mi }, limits: { memory: 256Mi } }
+    ingressPath: /api/catalog
+    migrations: true
+    env:
+      ROOT_PATH: /api/catalog
+      DB_USER: catalog_svc
+      CACHE_REDIS_DB: "1"
+      TIMEZONE: Asia/Kolkata
+    secretEnv:
+      DB_PASSWORD: catalog-db-password
+    hpa: { enabled: true, minReplicas: 2, maxReplicas: 6, cpu: 70 }
+    pdb: { minAvailable: 1 }
+
+  booking:
+    image: seatsurge/booking
+    port: 8000
+    uid: 10001
+    replicas: 3              # the flash-sale hot path (docs/results/flash-sale.md)
+    resources: { requests: { cpu: 250m, memory: 160Mi }, limits: { memory: 256Mi } }
+    ingressPath: /api/booking
+    migrations: true
+    env:
+      ROOT_PATH: /api/booking
+      DB_USER: booking_svc
+      DB_POOL_SIZE: "10"
+      HOLD_REDIS_DB: "2"
+      CATALOG_URL: http://seatsurge-catalog:8000
+    secretEnv:
+      DB_PASSWORD: booking-db-password
+    rabbitmq: true
+    hpa: { enabled: true, minReplicas: 3, maxReplicas: 12, cpu: 60 }
+    pdb: { minAvailable: 2 }
+
+  booking-relay:
+    image: seatsurge/booking
+    serviceName: booking     # same service, different process
+    command: ["uvicorn", "app.relay:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log",
+              "--timeout-graceful-shutdown", "20"]
+    port: 8000
+    uid: 10001
+    replicas: 2              # safe: rows are claimed with FOR UPDATE SKIP LOCKED
+    resources: { requests: { cpu: 50m, memory: 96Mi }, limits: { memory: 192Mi } }
+    env:
+      DB_USER: booking_svc
+      DB_POOL_SIZE: "2"
+    secretEnv:
+      DB_PASSWORD: booking-db-password
+    rabbitmq: true
+    hpa: { enabled: false }
+    pdb: { minAvailable: 1 }
+
+  worker:
+    image: seatsurge/worker
+    port: 8000
+    uid: 10001
+    replicas: 2              # KEDA on queue length later (Phase 9)
+    resources: { requests: { cpu: 100m, memory: 96Mi }, limits: { memory: 192Mi } }
+    env:
+      DB_USER: booking_svc   # ADR-0006: part of the booking context
+      HOLD_REDIS_DB: "2"
+      WORKER_PREFETCH: "10"
+    secretEnv:
+      DB_PASSWORD: booking-db-password
+    rabbitmq: true
+    terminationGracePeriodSeconds: 30
+    hpa: { enabled: true, minReplicas: 2, maxReplicas: 6, cpu: 70 }
+    pdb: { minAvailable: 1 }
+
+  frontend:
+    image: seatsurge/frontend
+    port: 8080
+    uid: 100                 # Alpine's nginx user
+    replicas: 2
+    resources: { requests: { cpu: 20m, memory: 16Mi }, limits: { memory: 64Mi } }
+    ingressPath: /
+    stripPrefix: false
+    noBackendEnv: true       # static files: no DB/Redis settings
+    hpa: { enabled: false }
+    pdb: { minAvailable: 1 }

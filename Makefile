@@ -13,7 +13,7 @@ PY_PACKAGES := libs/common $(patsubst %/pyproject.toml,%,$(wildcard services/*/p
 # Services with Alembic migrations (have an alembic.ini).
 MIGRATED_SERVICES := $(patsubst services/%/alembic.ini,%,$(wildcard services/*/alembic.ini))
 
-.PHONY: help env sync up down nuke ps logs migrate seed admin test-env test test-unit test-integration lint fmt frontend-deps e2e up-obs obs-down obs-check dashboards scan loadtest
+.PHONY: help env sync up down nuke ps logs migrate seed admin test-env test test-unit test-integration lint fmt frontend-deps e2e up-obs obs-down obs-check dashboards scan loadtest helm-check kind-up kind-down
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  \033[36m%-18s\033[0m %s\n", $$1, $$2}'
@@ -136,3 +136,14 @@ scan: .env ## Security scans in Docker: gitleaks (history), Trivy (all images, f
 
 loadtest: .env ## k6 flash sale: 1,000 users, 100 seats, then SQL proof of no double sale (replicas=3 to scale booking)
 	@REPLICAS=$(or $(replicas),1) bash scripts/loadtest.sh
+
+# --- kubernetes (Phase 8) -----------------------------------------------------------
+
+helm-check: ## Helm chart: helm lint + kubeconform on the rendered manifests (Docker, no cluster needed)
+	@bash scripts/helm-check.sh
+
+kind-up: .env ## kind cluster + ingress-nginx + metrics-server, install the chart, seed, smoke test (needs kind, kubectl, helm)
+	@bash scripts/kind-up.sh
+
+kind-down: ## Delete the kind cluster
+	kind delete cluster --name seatsurge

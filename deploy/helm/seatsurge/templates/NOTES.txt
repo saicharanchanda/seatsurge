@@ -1,0 +1,14 @@
+SeatSurge {{ .Chart.AppVersion }} is installing in namespace {{ .Release.Namespace }}.
+
+Services: {{ range $name, $app := .Values.apps }}{{ if ne $app.enabled false }}{{ $name }} {{ end }}{{ end }}
+{{- if .Values.datastores.enabled }}
+Dev data stores (emptyDir: data is lost on restart): seatsurge-postgres, seatsurge-redis, seatsurge-rabbitmq
+{{- end }}
+
+Watch the rollout:
+  kubectl -n {{ .Release.Namespace }} get pods -w
+Seed demo data:
+  kubectl -n {{ .Release.Namespace }} exec deploy/seatsurge-catalog -- python -m app.seed
+{{- if .Values.ingress.enabled }}
+Open: http://{{ .Values.ingress.host | default "localhost" }}/  (APIs under /api/<service>)
+{{- end }}

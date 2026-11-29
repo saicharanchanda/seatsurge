@@ -1,0 +1,138 @@
+{{- range $name, $app := .Values.apps }}
+{{- if ne $app.enabled false }}
+{{- $ctx := dict "name" $name "root" $ "app" $app "serviceName" ($app.serviceName | default $name) }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "seatsurge.fullname" $ctx }}
+  labels:
+    {{- include "seatsurge.labels" $ | nindent 4 }}
+    {{- include "seatsurge.selector" $ctx | nindent 4 }}
+spec:
+  {{- if not (and $app.hpa $app.hpa.enabled) }}
+  replicas: {{ $app.replicas }}
+  {{- end }}
+  revisionHistoryLimit: 3
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: { maxUnavailable: 0, maxSurge: 1 }   # never below the PDB during a rollout
+  selector:
+    matchLabels:
+      {{- include "seatsurge.selector" $ctx | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "seatsurge.labels" $ | nindent 8 }}
+        {{- include "seatsurge.selector" $ctx | nindent 8 }}
+      annotations:
+        # Alloy (or Prometheus) scrapes /metrics on the app port; not exposed by the Ingress.
+        prometheus.io/scrape: {{ (not $app.noBackendEnv) | quote }}
+        prometheus.io/port: {{ $app.port | quote }}
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: {{ $app.terminationGracePeriodSeconds | default 30 }}
+      securityContext:
+        {{- toYaml $.Values.podSecurity | nindent 8 }}
+        runAsUser: {{ $app.uid }}
+        runAsGroup: {{ $app.uid }}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              {{- include "seatsurge.selector" $ctx | nindent 14 }}
+      containers:
+        - name: {{ $name }}
+          image: {{ include "seatsurge.image" $ctx }}
+          imagePullPolicy: {{ $.Values.global.imagePullPolicy }}
+          {{- with $app.command }}
+          command: {{ toJson . }}
+          {{- end }}
+          ports:
+            - name: http
+              containerPort: {{ $app.port }}
+          env:
+            {{- include "seatsurge.env" $ctx | nindent 12 }}
+          resources:
+            {{- toYaml $app.resources | nindent 12 }}
+          securityContext:
+            {{- toYaml $.Values.containerSecurity | nindent 12 }}
+          startupProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 2
+            failureThreshold: 30
+          livenessProbe:
+            httpGet: { path: /healthz, port: http }   # never checks dependencies (ADR: health endpoints)
+            periodSeconds: 10
+            timeoutSeconds: 3
+          readinessProbe:
+            httpGet: { path: {{ ternary "/healthz" "/readyz" (default false $app.noBackendEnv) }}, port: http }
+            periodSeconds: 5
+            timeoutSeconds: 6     # /readyz itself gives up after READINESS_TIMEOUT_S (5 s)
+            failureThreshold: 3
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: tmp
+          emptyDir: { sizeLimit: 64Mi }
+{{- if not $app.headless }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "seatsurge.fullname" $ctx }}
+  labels:
+    {{- include "seatsurge.labels" $ | nindent 4 }}
+spec:
+  selector:
+    {{- include "seatsurge.selector" $ctx | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ $app.port }}
+      targetPort: http
+{{- end }}
+{{- with $app.pdb }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "seatsurge.fullname" $ctx }}
+  labels:
+    {{- include "seatsurge.labels" $ | nindent 4 }}
+spec:
+  minAvailable: {{ .minAvailable }}
+  selector:
+    matchLabels:
+      {{- include "seatsurge.selector" $ctx | nindent 6 }}
+{{- end }}
+{{- if and $app.hpa $app.hpa.enabled }}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ include "seatsurge.fullname" $ctx }}
+  labels:
+    {{- include "seatsurge.labels" $ | nindent 4 }}
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: {{ include "seatsurge.fullname" $ctx }}
+  minReplicas: {{ $app.hpa.minReplicas }}
+  maxReplicas: {{ $app.hpa.maxReplicas }}
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target: { type: Utilization, averageUtilization: {{ $app.hpa.cpu }} }
+  behavior:
+    scaleUp:
+      stabilizationWindowSeconds: 0          # a flash sale doesn't wait
+      policies: [{ type: Percent, value: 100, periodSeconds: 15 }]
+    scaleDown:
+      stabilizationWindowSeconds: 300
+{{- end }}
+{{- end }}
+{{- end }}

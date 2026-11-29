@@ -1,0 +1,51 @@
+{{- /*
+Alembic migrations: one Job per app with `migrations: true`, run by Helm after install and before every
+upgrade's new pods roll out (hook). Each runs in the app's own image as the app's own DB role (ADR-0002).
+On a fresh install the database may still be starting: the Job retries.
+*/}}
+{{- range $name, $app := .Values.apps }}
+{{- if and $app.migrations (ne $app.enabled false) }}
+{{- $ctx := dict "name" $name "root" $ "app" $app "serviceName" (printf "%s-migrate" $name) }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "seatsurge.fullname" $ctx }}-migrate
+  labels:
+    {{- include "seatsurge.labels" $ | nindent 4 }}
+  annotations:
+    helm.sh/hook: post-install,pre-upgrade
+    helm.sh/hook-weight: "0"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 10
+  activeDeadlineSeconds: 600
+  template:
+    metadata:
+      labels:
+        {{- include "seatsurge.labels" $ | nindent 8 }}
+        app.kubernetes.io/name: {{ $name }}-migrate
+    spec:
+      restartPolicy: OnFailure
+      automountServiceAccountToken: false
+      securityContext:
+        {{- toYaml $.Values.podSecurity | nindent 8 }}
+        runAsUser: {{ $app.uid }}
+        runAsGroup: {{ $app.uid }}
+      containers:
+        - name: migrate
+          image: {{ include "seatsurge.image" $ctx }}
+          imagePullPolicy: {{ $.Values.global.imagePullPolicy }}
+          command: ["alembic", "upgrade", "head"]
+          env:
+            {{- include "seatsurge.env" $ctx | nindent 12 }}
+          resources: { requests: { cpu: 50m, memory: 128Mi }, limits: { memory: 256Mi } }
+          securityContext:
+            {{- toYaml $.Values.containerSecurity | nindent 12 }}
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: tmp
+          emptyDir: {}
+{{- end }}
+{{- end }}

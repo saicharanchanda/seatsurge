@@ -1,0 +1,10 @@
+apiVersion: v2
+name: seatsurge
+description: >-
+  SeatSurge ticket booking: auth, catalog, booking (+ outbox relay), worker and the React frontend.
+  One umbrella chart; every service is an entry in `apps:` (values.yaml). Data stores are external in
+  production; `datastores.enabled` runs throwaway single-replica Postgres/Redis/RabbitMQ for kind.
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+kubeVersion: ">=1.29.0-0"
