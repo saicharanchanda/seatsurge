@@ -18,6 +18,7 @@ import json
 import logging
 import secrets
 import sys
+import uuid
 from collections.abc import Callable
 
 from pydantic import TypeAdapter, ValidationError
@@ -50,6 +51,15 @@ def _say(message: str) -> None:
     print(message, file=sys.stderr)  # human output; stdout stays empty for scripting
 
 
+async def _revoke_sessions(settings: Settings, user_id: uuid.UUID) -> int:
+    redis = create_redis(settings, db=settings.session_redis_db)
+    try:
+        writer = SessionWriter(redis, settings.session_idle_ttl_s, settings.session_absolute_ttl_s)
+        return await writer.revoke_all(user_id)
+    finally:
+        await redis.aclose()
+
+
 async def create_or_promote(settings: Settings, email: str, read: PasswordReader = read_password) -> str:
     """Returns "created", "promoted" or "unchanged"."""
     engine = create_engine(settings)
@@ -62,8 +72,11 @@ async def create_or_promote(settings: Settings, email: str, read: PasswordReader
                     return "unchanged"
                 await db.execute(update(User).where(User.id == user.id).values(role="admin"))
                 await db.commit()
-                logger.info("admin_promoted", extra={"user_id": str(user.id)})
-                _say(f"Promoted {email} to admin. They must log in again for the new role to apply.")
+                # Sessions carry the role (ADR-0003), so end the old ones: the new role applies at the next
+                # login instead of whenever an old session happens to expire (up to 7 days).
+                revoked = await _revoke_sessions(settings, user.id)
+                logger.info("admin_promoted", extra={"user_id": str(user.id), "sessions_revoked": revoked})
+                _say(f"Promoted {email} to admin and ended {revoked} session(s). They must log in again.")
                 return "promoted"
 
             try:

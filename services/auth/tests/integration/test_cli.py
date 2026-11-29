@@ -48,8 +48,13 @@ async def test_promotes_existing_user_without_asking_for_password(
     email = new_email()
     async with make_client() as client:
         await signup(client, email)
+        assert (await login(client, email)).json()["user"]["role"] == "user"
 
-    assert await create_or_promote(settings, email, read=_never_called) == "promoted"
+        assert await create_or_promote(settings, email, read=_never_called) == "promoted"
+
+        # The old session (role=user) is gone: the new role applies at the next login, not in 7 days.
+        assert (await client.get("/me")).status_code == 401
+        assert (await login(client, email)).json()["user"]["role"] == "admin"
     assert await _role(settings, email) == "admin"
     assert await create_or_promote(settings, email, read=_never_called) == "unchanged"
 
