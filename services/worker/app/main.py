@@ -19,7 +19,7 @@ from app.services.consumer import BookingConsumer
 from app.services.payments import SimulatedGateway
 from app.services.processor import BookingProcessor, expire_stale
 from app.settings import Settings, get_settings
-from seatsurge_common import messaging, metrics
+from seatsurge_common import messaging, metrics, telemetry
 from seatsurge_common.db import create_engine, create_session_factory
 from seatsurge_common.logging import configure_logging
 from seatsurge_common.middleware import RequestContextMiddleware
@@ -46,12 +46,14 @@ async def sweep_forever(app: FastAPI, settings: Settings, stop: asyncio.Event) -
 def create_app(settings: Settings | None = None, *, start_background: bool = True) -> FastAPI:
     settings = settings or get_settings()
     configure_logging(settings.service_name, settings.environment, settings.log_level)
+    telemetry.setup_tracing(settings)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         state = app.state
         state.settings = settings
         state.db_engine = create_engine(settings)
+        telemetry.instrument_engine(state.db_engine, settings)
         state.session_factory = create_session_factory(state.db_engine)
         state.redis = create_redis(settings, db=settings.hold_redis_db)
         state.rabbit = await messaging.connect(settings, settings.service_name)
@@ -87,12 +89,14 @@ def create_app(settings: Settings | None = None, *, start_background: bool = Tru
             await state.rabbit.close()
             await state.redis.aclose()
             await state.db_engine.dispose()
+            telemetry.shutdown_tracing()
             logger.info("shutdown")
 
     app = FastAPI(
         title="SeatSurge worker", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None
     )
     app.add_middleware(RequestContextMiddleware)
+    telemetry.instrument_app(app, settings)
     app.include_router(health.router)
     app.include_router(metrics.router)
     return app

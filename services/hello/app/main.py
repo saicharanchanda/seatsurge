@@ -13,6 +13,7 @@ from fastapi import FastAPI
 
 from app.api import greeting, health
 from app.settings import Settings, get_settings
+from seatsurge_common import metrics, telemetry
 from seatsurge_common.db import create_engine
 from seatsurge_common.errors import ErrorResponse, install_error_handlers
 from seatsurge_common.logging import configure_logging
@@ -25,12 +26,14 @@ logger = logging.getLogger(__name__)
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or get_settings()
     configure_logging(settings.service_name, settings.environment, settings.log_level)
+    telemetry.setup_tracing(settings)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         app.state.settings = settings
         # Creating these does not connect yet; connections open lazily from the pools.
         app.state.db_engine = create_engine(settings)
+        telemetry.instrument_engine(app.state.db_engine, settings)
         app.state.redis = create_redis(settings)
         logger.info("startup", extra={"db_pool_size": settings.db_pool_size})
         try:
@@ -38,6 +41,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         finally:
             await app.state.redis.aclose()
             await app.state.db_engine.dispose()
+            telemetry.shutdown_tracing()
             logger.info("shutdown")
 
     app = FastAPI(
@@ -49,7 +53,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     install_error_handlers(app)
     app.add_middleware(RequestContextMiddleware)
+    telemetry.instrument_app(app, settings)
     app.include_router(health.router)
+    app.include_router(metrics.router)
     app.include_router(greeting.router)
     return app
 

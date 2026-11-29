@@ -24,6 +24,7 @@ from app.services.catalog_client import CatalogClient, ShowInfo
 from app.services.holds import Hold, HoldStore
 from seatsurge_common.errors import AppError, ConflictError, ErrorDetail, NotFoundError
 from seatsurge_common.messaging import BOOKING_CREATED
+from seatsurge_common.telemetry import current_trace_headers
 
 logger = logging.getLogger(__name__)
 
@@ -285,7 +286,8 @@ async def confirm(
             aggregate_id=booking.id,
             type=BOOKING_CREATED,
             payload=event_payload(booking),
-            headers={},
+            # The confirm request's trace context: the relay and the worker continue this trace.
+            headers=current_trace_headers(),
         )
     )
     try:

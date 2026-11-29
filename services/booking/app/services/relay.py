@@ -21,14 +21,17 @@ from typing import Protocol
 
 import aio_pika
 from aio_pika.abc import AbstractExchange, AbstractRobustConnection
+from opentelemetry.trace import SpanKind
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app import metrics
 from app.models import OutboxEvent
 from seatsurge_common.messaging import declare_topology
+from seatsurge_common.telemetry import context_from, tracer
 
 logger = logging.getLogger(__name__)
+_tracer = tracer(__name__)
 
 
 class Publisher(Protocol):
@@ -51,6 +54,18 @@ class RabbitPublisher:
     async def publish(self, event: OutboxEvent) -> None:
         if self._exchange is None:
             raise RuntimeError("RabbitPublisher.start() was not called")
+        # Publish inside a span that continues the booking request's trace (stored with the outbox row);
+        # the aio-pika instrumentation then writes this span's context into the message headers.
+        with _tracer.start_as_current_span(
+            f"{event.type} publish",
+            context=context_from(event.headers),
+            kind=SpanKind.PRODUCER,
+            attributes={"messaging.system": "rabbitmq", "messaging.destination.name": event.type},
+        ):
+            await self._publish(event)
+
+    async def _publish(self, event: OutboxEvent) -> None:
+        assert self._exchange is not None  # noqa: S101 - checked by publish()
         message = aio_pika.Message(
             body=json.dumps(event.payload).encode(),
             content_type="application/json",

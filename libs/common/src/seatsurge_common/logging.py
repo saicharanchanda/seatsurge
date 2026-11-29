@@ -1,8 +1,8 @@
 """Structured JSON logging with a per-request ``request_id``.
 
 One JSON object per line on stdout, so Alloy/Loki can parse it without regexes. ``trace_id`` and
-``span_id`` come from the active OpenTelemetry span once tracing is set up (Phase 6); until then
-they are ``null``.
+``span_id`` come from the active OpenTelemetry span (``null`` when tracing is off or outside a span),
+so Grafana can jump from a log line to its trace in Tempo.
 """
 
 from __future__ import annotations

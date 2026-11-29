@@ -17,7 +17,7 @@ from app.api.deps import readiness_checks
 from app.services.health import Check
 from app.services.relay import OutboxRelay, RabbitPublisher
 from app.settings import Settings, get_settings
-from seatsurge_common import db, messaging, metrics
+from seatsurge_common import db, messaging, metrics, telemetry
 from seatsurge_common.db import create_engine, create_session_factory
 from seatsurge_common.logging import configure_logging
 from seatsurge_common.middleware import RequestContextMiddleware
@@ -42,12 +42,14 @@ def relay_readiness(request: Request) -> dict[str, Check]:
 def create_relay_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or get_settings()
     configure_logging(f"{settings.service_name}-relay", settings.environment, settings.log_level)
+    telemetry.setup_tracing(settings, component="relay")
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         state = app.state
         state.settings = settings
         state.db_engine = create_engine(settings)
+        telemetry.instrument_engine(state.db_engine, settings)
         session_factory = create_session_factory(state.db_engine)
         state.rabbit = await messaging.connect(settings, f"{settings.service_name}-relay")
         publisher = RabbitPublisher(state.rabbit, settings.rabbitmq_timeout_s)
@@ -69,9 +71,11 @@ def create_relay_app(settings: Settings | None = None) -> FastAPI:
                 await asyncio.wait_for(task, timeout=15)
             await state.rabbit.close()
             await state.db_engine.dispose()
+            telemetry.shutdown_tracing()
 
     app = FastAPI(title="SeatSurge booking relay", lifespan=lifespan, docs_url=None, redoc_url=None)
     app.add_middleware(RequestContextMiddleware)
+    telemetry.instrument_app(app, settings)
     app.include_router(health.router)
     app.include_router(metrics.router)
     app.dependency_overrides[readiness_checks] = relay_readiness

@@ -15,6 +15,7 @@ from app.services.passwords import Passwords
 from app.services.ratelimit import RateLimiter
 from app.services.sessions import SessionWriter
 from app.settings import Settings, get_settings
+from seatsurge_common import metrics, telemetry
 from seatsurge_common.db import create_engine, create_session_factory
 from seatsurge_common.errors import ErrorResponse, install_error_handlers
 from seatsurge_common.logging import configure_logging
@@ -28,12 +29,14 @@ logger = logging.getLogger(__name__)
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or get_settings()
     configure_logging(settings.service_name, settings.environment, settings.log_level)
+    telemetry.setup_tracing(settings)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         app.state.settings = settings
         state = app.state
         state.db_engine = create_engine(settings)
+        telemetry.instrument_engine(state.db_engine, settings)
         state.session_factory = create_session_factory(state.db_engine)
         state.redis_sessions = create_redis(settings, db=settings.session_redis_db)
         state.redis_ratelimit = create_redis(settings, db=settings.ratelimit_redis_db)
@@ -52,6 +55,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             await state.redis_ratelimit.aclose()
             await state.redis_sessions.aclose()
             await state.db_engine.dispose()
+            telemetry.shutdown_tracing()
             logger.info("shutdown")
 
     app = FastAPI(
@@ -63,7 +67,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     install_error_handlers(app)
     app.add_middleware(RequestContextMiddleware)
+    telemetry.instrument_app(app, settings)
     app.include_router(health.router)
+    app.include_router(metrics.router)
     app.include_router(auth.router)
     app.include_router(admin.router)
     return app

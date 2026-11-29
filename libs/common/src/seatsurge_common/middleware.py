@@ -11,6 +11,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from seatsurge_common.errors import error_response
 from seatsurge_common.logging import request_id_ctx
+from seatsurge_common.metrics import HTTP_REQUEST_DURATION
 
 REQUEST_ID_HEADER = "x-request-id"
 # Accept a caller-supplied id only if it is short and harmless (it ends up in logs and headers).
@@ -28,9 +29,15 @@ class RequestContextMiddleware:
     Pure ASGI (not BaseHTTPMiddleware) so it adds no overhead and works with streaming responses.
     """
 
-    def __init__(self, app: ASGIApp, skip_paths: frozenset[str] = frozenset({"/healthz"})) -> None:
+    def __init__(
+        self,
+        app: ASGIApp,
+        skip_paths: frozenset[str] = frozenset({"/healthz"}),
+        unmetered_paths: frozenset[str] = frozenset({"/healthz", "/readyz", "/metrics"}),
+    ) -> None:
         self.app = app
         self.skip_paths = skip_paths
+        self.unmetered_paths = unmetered_paths
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
@@ -66,6 +73,13 @@ class RequestContextMiddleware:
             await response(scope, receive, send_wrapper)
         finally:
             path: str = scope.get("path", "")
+            duration = time.perf_counter() - start
+            if path not in self.unmetered_paths:
+                # The router stores the matched route in the (shared) scope; unmatched paths are one bucket.
+                route = getattr(scope.get("route"), "path", None) or "unmatched"
+                HTTP_REQUEST_DURATION.labels(scope.get("method", ""), route, str(status_code)).observe(
+                    duration
+                )
             if path not in self.skip_paths:
                 access_logger.info(
                     "request",
@@ -73,7 +87,7 @@ class RequestContextMiddleware:
                         "http_method": scope.get("method"),
                         "http_path": path,
                         "http_status": status_code,
-                        "duration_ms": round((time.perf_counter() - start) * 1000, 2),
+                        "duration_ms": round(duration * 1000, 2),
                     },
                 )
             request_id_ctx.reset(token)

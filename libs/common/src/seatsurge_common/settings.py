@@ -59,6 +59,11 @@ class ServiceSettings(BaseSettings):
     session_idle_ttl_s: int = Field(default=8 * 3600, ge=1)  # sliding: refreshed on every request
     session_absolute_ttl_s: int = Field(default=7 * 24 * 3600, ge=1)  # hard cap from login time
 
+    # Tracing (ADR-0007). Off by default so tests and CLIs need no collector.
+    otel_enabled: bool = False
+    otel_exporter_otlp_endpoint: str = "http://alloy:4318"
+    otel_sample_ratio: float = Field(default=1.0, ge=0, le=1)
+
     @property
     def database_url(self) -> URL:
         """SQLAlchemy URL for asyncpg. ``URL`` escapes the password and hides it in ``repr``."""

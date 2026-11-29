@@ -8,6 +8,8 @@ from typing import Any
 
 import aio_pika
 from aio_pika.abc import AbstractChannel, AbstractIncomingMessage, AbstractQueue, AbstractRobustConnection
+from opentelemetry import trace
+from opentelemetry.trace import SpanKind
 
 from app import metrics
 from app.services.processor import BookingCreated, BookingProcessor, PoisonMessageError
@@ -19,8 +21,10 @@ from seatsurge_common.messaging import (
     retry_delay_ms,
     retry_queue,
 )
+from seatsurge_common.telemetry import context_from, tracer
 
 logger = logging.getLogger(__name__)
+_tracer = tracer(__name__)
 
 ERROR_HEADER = "x-last-error"
 
@@ -72,6 +76,21 @@ class BookingConsumer:
                 self._inflight.discard(task)
 
     async def handle(self, message: AbstractIncomingMessage) -> None:
+        # Continue the booking's trace: under the aio-pika consumer span if the instrumentation made one,
+        # otherwise straight from the message's traceparent header.
+        parent = (
+            None if trace.get_current_span().get_span_context().is_valid else context_from(message.headers)
+        )
+        with _tracer.start_as_current_span(
+            "booking.created process",
+            context=parent,
+            kind=SpanKind.CONSUMER,
+            attributes={"messaging.system": "rabbitmq", "messaging.message.id": message.message_id or ""},
+        ) as span:
+            span.set_attribute("seatsurge.attempt", attempt_of(message))
+            await self._handle(message)
+
+    async def _handle(self, message: AbstractIncomingMessage) -> None:
         attempt = attempt_of(message)
         try:
             event = BookingCreated.parse(message.body)
