@@ -15,12 +15,14 @@ import { check, sleep } from "k6";
 import http from "k6/http";
 import { Counter, Trend } from "k6/metrics";
 import exec from "k6/execution";
+import { SharedArray } from "k6/data";
 
 const BASE = __ENV.BASE_URL || "http://traefik:8080";
 const SHOW_ID = __ENV.SHOW_ID;
 const LABEL = __ENV.LABEL || "run";
 const VUS = Number(__ENV.VUS || 1000);
-const sessions = JSON.parse(open("/scripts/.sessions.json"));
+// One copy shared by all VUs (a plain JSON.parse would copy it into each of the 1,000 VU runtimes).
+const sessions = new SharedArray("sessions", () => JSON.parse(open("/scripts/.sessions.json")));
 
 export const options = {
   scenarios: {
@@ -89,11 +91,17 @@ export default function (data) {
     sleep(0.5);
     return;
   }
-  const taken = new Set([...avail.json("booked"), ...avail.json("held")]);
+  const booked = avail.json("booked");
+  if (booked.length >= data.seats.length) {
+    soldOutSeen.add(1); // really sold out: stop
+    done = true;
+    return;
+  }
+  const taken = new Set([...booked, ...avail.json("held")]);
   const free = data.seats.filter((id) => !taken.has(id));
   if (free.length === 0) {
-    soldOutSeen.add(1);
-    done = true;
+    // Everything is held but not sold: holds expire or fail payment, so a real fan waits and retries.
+    sleep(1);
     return;
   }
 
@@ -120,7 +128,9 @@ export default function (data) {
   holdsWon.add(1);
 
   const booking = http.post(`${BASE}/api/booking/bookings`, JSON.stringify({ hold_id: hold.json("hold_id") }), {
-    headers: { ...headers, "Idempotency-Key": `k6-${LABEL}-${exec.vu.idInTest}-${exec.vu.iterationInScenario}` },
+    // Unique per show, user and attempt: the load-test users are reused across runs, and a key reused
+    // with a different body is (correctly) refused with 409 idempotency_key_reused.
+    headers: { ...headers, "Idempotency-Key": `k6-${SHOW_ID}-${exec.vu.idInTest}-${exec.vu.iterationInScenario}` },
     tags: { name: "POST /bookings" },
   });
   confirmLatency.add(booking.timings.duration);
