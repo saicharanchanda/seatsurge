@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 import time
@@ -34,10 +35,12 @@ class RequestContextMiddleware:
         app: ASGIApp,
         skip_paths: frozenset[str] = frozenset({"/healthz"}),
         unmetered_paths: frozenset[str] = frozenset({"/healthz", "/readyz", "/metrics"}),
+        deadline_s: float = 8.0,
     ) -> None:
         self.app = app
         self.skip_paths = skip_paths
         self.unmetered_paths = unmetered_paths
+        self.deadline_s = deadline_s
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
@@ -62,7 +65,21 @@ class RequestContextMiddleware:
             await send(message)
 
         try:
-            await self.app(scope, receive, send_wrapper)
+            # A request deadline: a dependency that hangs (e.g. Redis gone and its DNS name resolving
+            # slowly, found in the failure drills) becomes a fast 503 instead of tying up the client.
+            async with asyncio.timeout(self.deadline_s):
+                await self.app(scope, receive, send_wrapper)
+        except TimeoutError:
+            logger.warning("request_deadline_exceeded", extra={"deadline_s": self.deadline_s})
+            if response_started:
+                raise
+            response = error_response(
+                503,
+                "deadline_exceeded",
+                "The request took too long, try again shortly",
+                headers={"Retry-After": "5"},
+            )
+            await response(scope, receive, send_wrapper)
         except Exception:
             # Starlette's own 500 handler runs outside this middleware, where request_id is gone.
             # Answer here instead, so the 500 carries request_id in both the body and the header.

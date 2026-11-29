@@ -1,5 +1,6 @@
 """Request-id middleware + error handlers, exercised through a tiny FastAPI app."""
 
+import asyncio
 from collections.abc import AsyncIterator
 
 import httpx
@@ -123,3 +124,22 @@ async def test_unhandled_error_is_generic_500_with_request_id(client: httpx.Asyn
     assert error["code"] == "internal_error"
     assert "secret internals" not in response.text
     assert error["request_id"] == response.headers["x-request-id"]
+
+
+async def test_request_deadline_turns_a_hang_into_503() -> None:
+    app = FastAPI()
+    install_error_handlers(app)
+    app.add_middleware(RequestContextMiddleware, deadline_s=0.1)
+
+    @app.get("/hang")
+    async def hang() -> None:
+        await asyncio.sleep(5)  # a dependency that never answers
+
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        response = await client.get("/hang")
+
+    assert response.status_code == 503
+    assert response.json()["error"]["code"] == "deadline_exceeded"
+    assert response.headers["retry-after"] == "5"
+    assert response.headers["x-request-id"]
