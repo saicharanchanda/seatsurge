@@ -41,6 +41,8 @@ ignore = [
 "**/app/api/**" = ["PLR0913", "PLR0917"]
 # Dashboard generator: PromQL queries are long literal strings; panel helpers take layout keywords.
 "scripts/gen_dashboards.py" = ["E501", "PLR0913", "PLR0917"]
+# Drill traffic generator: random seat choice is not crypto; it only calls the local stack.
+"scripts/lib/drill_traffic.py" = ["S311", "S310", "PLR0913", "PLR0917"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["app", "seatsurge_common"]
